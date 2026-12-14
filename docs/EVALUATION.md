@@ -20,3 +20,8 @@
 
 ## Limits of the guardrail
 It checks rupee and dollar amounts and discount promises. It does **not** catch invented features; only hand grading does.
+
+## Failure found in the live benchmark (14 Dec 2026)
+Hand-grading `docs/BENCHMARK.md` showed replies from `gpt-oss-120b` and `gpt-oss-20b` calling a per-user **monthly** rate a yearly price (for example "INR 800 / yr"). The guardrail only checked that the amount existed, not its period.
+
+Fix: the knowledge base and system prompt now state the price period, the guardrail blocks a monthly rate quoted as yearly, and `tests/test_price_period.py` covers the observed replies. `BENCHMARK.md` shows results from before the fix.

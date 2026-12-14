@@ -140,6 +140,13 @@ def check_reply(reply, kb, q=None, facts=None):
         n = raw.replace(",", "")
         if n and int(n) not in ok:
             bad.append(f"unapproved amount {raw}")
+    # A monthly per-user rate described as a yearly price understates the cost 12 times.
+    rates = {p[k] for p in kb["plans"].values() for k in ("annual", "monthly") if p[k]}
+    yearly = r"(?:₹|\bINR|\bRs\.?)\s*([\d,]+)(?:\s*(?:/|per)\s*user)?\s*(?:(?:/|per|a)\s*(?:yr|year|annum)\b|annually\b|yearly\b)"
+    for raw in re.findall(yearly, reply, re.I):
+        n = raw.replace(",", "")
+        if n and int(n) in rates:
+            bad.append(f"monthly rate {raw} quoted as yearly")
     if re.search(r"\$\s*\d", reply):
         bad.append("unapproved currency")
     for sentence in re.split(r"(?<=[.!?])\s+", reply):

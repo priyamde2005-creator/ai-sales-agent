@@ -3,6 +3,7 @@
   "checked_on": "2026-12-14",
   "source": "Third-party pages quoting Zoho's India price list (swapbiswas.com, 31 Oct 2026). Verify on zoho.com before real use.",
   "tax_note": "Prices exclude GST.",
+  "price_meaning": "All plan prices are per user per MONTH. 'annual' is the monthly rate when billed yearly; 'monthly' is the monthly rate when billed monthly. Never call these a price per year.",
   "plans": {
     "Free": {"annual": 0, "monthly": 0, "max_users": 3, "features": ["up to 3 users", "5,000 records", "default pipeline", "1 web form per module", "no mass email"]},
     "Standard": {"annual": 800, "monthly": 1300, "features": ["100,000 records", "mass email (250 a day)", "5 sales pipelines", "sales forecasting"]},
