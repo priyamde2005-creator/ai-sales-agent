@@ -1,0 +1,42 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sales dashboard</title>
+<style>
+body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:16px;background:#f4f5f7;color:#1c2130}
+h1{font-size:22px;margin:0 0 12px}h2{font-size:16px;margin:0 0 8px}
+.card{background:#fff;border:1px solid #dde0e8;border-radius:10px;padding:14px;margin-bottom:12px;overflow-x:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+.big{font-size:28px;font-weight:600}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid #eceef3;vertical-align:top}
+.bar{height:8px;background:#24449c;border-radius:4px}
+button,input{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid #c5c9d5;background:#fff;cursor:pointer;margin:0 6px 6px 0}
+pre{white-space:pre-wrap;margin:0}
+</style></head><body>
+<h1>Sales dashboard</h1>
+<div class="card"><input type="password" id="tok" placeholder="Admin token" aria-label="Admin token"><button id="load">Load</button>
+<button data-a="fast-forward">Run follow-ups now</button><button data-a="report">Send report now</button><button data-a="toggle-failure">Toggle AI outage</button>
+<button id="add">Add a lead</button> <span id="msg" aria-live="polite"></span></div>
+<div id="out"></div>
+<script>
+const $=id=>document.getElementById(id),out=$('out');
+try{$('tok').value=sessionStorage.getItem('tok')||''}catch(e){}
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function api(path,opts={}){const tok=$('tok').value;try{sessionStorage.setItem('tok',tok)}catch(e){}
+ const r=await fetch(path,{...opts,headers:{'x-admin-token':tok,'content-type':'application/json'}});
+ if(!r.ok)throw new Error(r.status===401?'Wrong admin token':'Request failed: '+r.status);return r.json()}
+const table=(t,d)=>{const max=Math.max(1,...Object.values(d));return `<div class="card"><h2>${t}</h2><table>${Object.entries(d).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v}</td><td style="width:50%"><div class="bar" style="width:${100*v/max}%"></div></td></tr>`).join('')||'<tr><td>No data yet</td></tr>'}</table></div>`};
+const stat=(t,v)=>`<div class="card">${t}<div class="big">${v}</div></div>`;
+async function load(){try{const d=await api('/api/dashboard'),m=d.metrics,a=m.ai;
+ $('msg').textContent=d.forced_failure?'AI outage is being simulated':'';
+ out.innerHTML=`<div class="grid">${stat('Leads',m.leads)}${stat('Demo bookings',m.conversions)}${stat('Conversion rate',m.conversion_rate_pct+'%')}${stat('Escalations',m.escalations)}${stat('p50 reply time',a.p50_latency_ms+' ms')}${stat('AI cost','$'+a.cost_usd)}${stat('Fallback rate',a.fallback_rate_pct+'%')}${stat('Blocked drafts',a.guardrail_blocks)}</div>
+ <div class="card"><h2>Patterns and actions</h2><ul>${d.insights.map(i=>`<li>${esc(i[0])} <b>${esc(i[1])}</b></li>`).join('')||'<li>No data yet</li>'}</ul></div>
+ <div class="grid">${table('Funnel',m.funnel)}${table('Product demand',m.product_demand)}${table('Objections',m.objections)}${table('Customer intent',m.intents)}${table('Dispositions',m.dispositions)}${table('Lost reasons',m.lost_reasons)}</div>
+ <div class="card"><h2>Leads</h2><table><tr><th>Lead</th><th>Score</th><th>Stage</th><th>Status</th><th>Plan</th><th>Summary</th><th>Next step</th></tr>${d.leads.map(l=>`<tr><td>${esc(l.name||l.id.slice(0,8))}</td><td>${l.score}</td><td>${l.stage}</td><td>${l.disposition}${l.disposition==='needs_human'?` <button data-r="${esc(l.id)}">Reply</button>`:''}</td><td>${esc(l.plan||'')}</td><td>${esc(l.summary)}</td><td>${esc(l.next_step)}</td></tr>`).join('')}</table></div>
+ <div class="card"><h2>Latest report</h2><pre>${esc(d.reports[0]?`Delivered to: ${d.reports[0].delivered}\n\n${d.reports[0].body}`:'No report yet')}</pre></div>`;
+ }catch(e){$('msg').textContent=e.message}}
+$('load').onclick=load;
+document.addEventListener('click',async e=>{const b=e.target;try{
+ if(b.dataset.a){await api('/api/admin/'+b.dataset.a,{method:'POST'});await load()}
+ if(b.dataset.r){const text=prompt('Your reply to the customer');if(text){await api(`/api/leads/${b.dataset.r}/reply`,{method:'POST',body:JSON.stringify({text})});await load()}}
+ if(b.id==='add'){const name=prompt('Made-up lead name');if(name){const r=await api('/api/leads',{method:'POST',body:JSON.stringify({name,consent:confirm('Has this lead given consent to be contacted?')})});await load();$('msg').textContent='Outreach: '+r.outreach}}
+}catch(err){$('msg').textContent=err.message}});
+if($('tok').value)load();
+</script></body></html>

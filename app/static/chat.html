@@ -1,0 +1,33 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CRM sales assistant</title>
+<style>
+body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#f4f5f7;color:#1c2130}
+main{max-width:640px;margin:0 auto;padding:16px;display:flex;flex-direction:column;height:100vh;box-sizing:border-box}
+h1{font-size:20px;margin:0}small{color:#5b6275}
+#log{flex:1;overflow:auto;margin:12px 0}
+.m{padding:10px 14px;border-radius:12px;margin:8px 0;max-width:85%;white-space:pre-wrap;width:fit-content}
+.agent{background:#fff;border:1px solid #dde0e8}.customer{background:#24449c;color:#fff;margin-left:auto}
+form{display:flex;gap:8px}input{flex:1;padding:12px;border:1px solid #c5c9d5;border-radius:8px;font:inherit}
+button{padding:10px 16px;border:0;border-radius:8px;background:#24449c;color:#fff;font:inherit;cursor:pointer}
+button.alt{background:none;color:#24449c;padding:4px 0}
+</style></head><body><main>
+<h1>Asha, AI sales assistant</h1>
+<small>Student demo about Zoho CRM, not affiliated with Zoho. Use made-up details only. Say STOP to opt out.</small>
+<div><button class="alt" id="new">Start as a new customer</button></div>
+<div id="log" aria-live="polite"></div>
+<form id="f"><input id="t" placeholder="Type your message" maxlength="1500" autocomplete="off" aria-label="Message"><button>Send</button></form>
+</main><script>
+const log=document.getElementById('log'),t=document.getElementById('t');
+let id=null;try{id=localStorage.getItem('lead')}catch(e){}
+function add(role,text){const d=document.createElement('div');d.className='m '+role;d.textContent=text;log.appendChild(d);log.scrollTop=log.scrollHeight}
+let shown=0;
+async function load(){if(!id)return;const h=await (await fetch('/api/history/'+encodeURIComponent(id))).json();
+ if(h.length>shown){h.slice(shown).forEach(m=>add(m.role,m.text));shown=h.length}}
+function greet(){add('agent',"Hi, I'm Asha, an AI assistant. Tell me about your sales team and what you need from a CRM.")}
+document.getElementById('new').onclick=()=>{id=null;shown=0;try{localStorage.removeItem('lead')}catch(e){}log.innerHTML='';greet()};
+let busy=false;
+document.getElementById('f').onsubmit=async e=>{e.preventDefault();const text=t.value.trim();if(!text||busy)return;busy=true;t.value='';add('customer',text);
+ try{const r=await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text,lead_id:id})});
+  if(!r.ok)throw 0;const j=await r.json();id=j.lead_id;try{localStorage.setItem('lead',id)}catch(e){}add('agent',j.reply);shown+=2}
+ catch(err){add('agent','Something went wrong. Please try again.')}busy=false};
+greet();load();setInterval(()=>{if(!busy)load()},5000);
+</script></body></html>
