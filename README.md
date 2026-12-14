@@ -2,7 +2,7 @@
 
 Qualifies leads, recommends a plan, handles objections, follows up on its own and reports to management. Student project; not affiliated with Zoho; synthetic data only.
 
-**Live URL:** _add after deployment_
+**Live URL:** https://ai-sales-agent-4qg1.onrender.com
 
 ```
 pip install -r requirements.txt
@@ -23,4 +23,4 @@ Without `GROQ_API_KEY` it runs on rules and templates.
 | Limitations | docs/LIMITATIONS.md |
 | Deployment and demo | docs/DEPLOY.md, docs/DEMO.md |
 
-Built with help from AI tools.
+
