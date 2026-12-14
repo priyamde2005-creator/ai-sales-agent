@@ -3,10 +3,10 @@
 | Dimension | How it is measured | Target | Status |
 |---|---|---|---|
 | Intent and qualification accuracy | `evals/run_rules.py` on labelled cases | ≥90% on unseen cases | see EVAL_RESULTS.md (tuned set) |
-| Product and price accuracy | guardrail check, hand grading of BENCHMARK.md | 0 wrong prices | run benchmark |
+| Product and price accuracy | guardrail check, hand grading of BENCHMARK.md | 0 wrong prices | monthly-as-yearly error found and fixed |
 | Hallucination rate | hand-grade 30 real replies | <3% | to do |
 | Objection handling, tone | 1-5 rubric: acknowledges, answers, next step | ≥4 | to do |
-| Task completion | scenario tests | all pass | 15/15 offline |
+| Task completion | scenario tests | all pass | 22/22 tests pass offline |
 | Conversion rate | `demo_booked` / leads | baseline first | synthetic only |
 | Cost per turn and conversion | dashboard | see UNIT_ECONOMICS.md | live once deployed |
 | Failure recovery | outage test and dashboard toggle | every turn answered | tested |
