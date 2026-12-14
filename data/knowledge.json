@@ -1,0 +1,27 @@
+{
+  "business": "Zoho CRM (student demo, not affiliated with Zoho)",
+  "checked_on": "2026-12-14",
+  "source": "Third-party pages quoting Zoho's India price list (swapbiswas.com, 31 Oct 2026). Verify on zoho.com before real use.",
+  "tax_note": "Prices exclude GST.",
+  "plans": {
+    "Free": {"annual": 0, "monthly": 0, "max_users": 3, "features": ["up to 3 users", "5,000 records", "default pipeline", "1 web form per module", "no mass email"]},
+    "Standard": {"annual": 800, "monthly": 1300, "features": ["100,000 records", "mass email (250 a day)", "5 sales pipelines", "sales forecasting"]},
+    "Professional": {"annual": 1400, "monthly": 2100, "features": ["Blueprint process automation", "quotes, sales orders and invoices", "products module", "mass email (500 a day)"]},
+    "Enterprise": {"annual": 2400, "monthly": 3000, "features": ["sandboxes", "territory management", "deeper customisation", "mass email (1,000 a day)"]},
+    "Ultimate": {"annual": 2600, "monthly": 3200, "features": ["higher limits", "more file storage", "mass email (2,000 a day)"]}
+  },
+  "competitors": {
+    "Freshsales": "Growth is listed at INR 749 per user per month billed yearly (checked 20 Nov 2026), slightly below Zoho Standard. It has no free plan. Its Pro plan is listed at INR 3,239.",
+    "HubSpot": "Free for up to 2 users. Starter seats are listed from INR 585 per month; Sales Hub Professional from INR 7,497 per seat. Check current terms.",
+    "Salesforce": "Lists Sales Cloud in US dollars; strong for large, complex organisations.",
+    "Spreadsheets": "Free and familiar, but no reminders, pipeline view or follow-up automation."
+  },
+  "objections": {
+    "price": "Start with the smallest plan that covers the need. Monthly billing avoids a yearly commitment; annual billing is cheaper per month.",
+    "competitor": "Compare honestly on the features the customer needs. Admit where the competitor is cheaper.",
+    "complexity": "Start with one pipeline and import the existing sheet. Offer a guided demo.",
+    "migration": "Data can be imported from spreadsheets (CSV).",
+    "timing": "Offer the Free plan or a later follow-up. Do not pressure."
+  },
+  "discount_policy": "The agent cannot grant any discount. The only approved saving is annual billing. Special pricing requests go to a human sales manager."
+}
