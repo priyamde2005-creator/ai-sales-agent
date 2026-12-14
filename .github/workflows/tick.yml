@@ -1,0 +1,16 @@
+name: scheduler-tick
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # also keeps a free host awake
+  workflow_dispatch:
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run due follow-ups and the daily report
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+        run: |
+          if [ -z "$APP_URL" ]; then echo "APP_URL not set"; exit 0; fi
+          curl -fsS --max-time 90 -X POST "$APP_URL/api/admin/tick" -H "x-admin-token: $ADMIN_TOKEN"
