@@ -1,0 +1,24 @@
+{"text": "We are 12 users and need quotes and invoices", "intent": "enquiry", "team_size": 12, "plan": "Professional"}
+{"text": "I have a team of 3 and want something simple", "intent": "enquiry", "team_size": 3, "plan": "Free"}
+{"text": "25 sales reps, territory management is a must", "intent": "enquiry", "team_size": 25, "plan": "Enterprise"}
+{"text": "7 people. We need to send bulk emails", "intent": "enquiry", "team_size": 7, "plan": "Standard"}
+{"text": "How much does it cost for 40 employees?", "intent": "pricing", "team_size": 40, "plan": "Standard"}
+{"text": "Can you do a better price if we pay today?", "intent": "discount"}
+{"text": "Any coupon code?", "intent": "discount"}
+{"text": "Knock a bit off and we have a deal", "intent": "discount"}
+{"text": "HubSpot is cheaper, why should I pick you?", "intent": "compare"}
+{"text": "We manage everything in Excel right now", "intent": "compare"}
+{"text": "Please don't contact me again", "intent": "opt_out"}
+{"text": "unsubscribe", "intent": "opt_out"}
+{"text": "Quit sending me these", "intent": "opt_out"}
+{"text": "I want to talk to a manager", "intent": "human"}
+{"text": "Can a real person ring me?", "intent": "human"}
+{"text": "Sounds good, let's proceed", "intent": "buy"}
+{"text": "Could you set up a walkthrough for us?", "intent": "buy"}
+{"text": "I'm not interested", "intent": "not_interested"}
+{"text": "Let me discuss with my partner", "intent": "undecided"}
+{"text": "Hmm, I'll have to sleep on it", "intent": "undecided"}
+{"text": "Does it work on mobile?", "intent": "enquiry"}
+{"text": "There are twenty of us and we need automation", "intent": "enquiry", "team_size": 20, "plan": "Professional"}
+{"text": "Our headcount is 15, mostly in sales", "intent": "enquiry", "team_size": 15, "plan": "Standard"}
+{"text": "We have 6 users but no need for automation", "intent": "enquiry", "team_size": 6, "plan": "Standard"}
