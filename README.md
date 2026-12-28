@@ -2,8 +2,6 @@
 
 **Asha** is an AI sales agent that talks to a prospective customer, finds out what they need, recommends the right Zoho CRM plan with the correct price, handles objections, books a demo, follows up on its own, and sends the sales manager a daily report with recommended actions.
 
-> Student project built for a Forward Deployed Engineer assignment. It is **not affiliated with Zoho**. All customers are **synthetic**. Prices come from third-party pages quoting Zoho's India price list (checked 14 Dec 2026) and must be verified on zoho.com before any real use.
-
 **Live app:** https://ai-sales-agent-4qg1.onrender.com  
 **Dashboard:** https://ai-sales-agent-4qg1.onrender.com/dashboard (needs an admin token)
 
