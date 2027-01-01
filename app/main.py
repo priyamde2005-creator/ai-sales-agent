@@ -293,3 +293,80 @@ async def dictate(request: Request, language: str = "en"):
     if not result:
         raise HTTPException(422, "No speech detected. Try again.")
     return {"text":result[:1500]}
+
+# Browser speech synthesis may list a language but silently fail to speak.
+# Run the native engine outside the API process so requests cannot share voice state.
+class SpeechRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    language: str = Field(pattern="^(hi|bn|en)$")
+
+_speech_slots = asyncio.Semaphore(2)
+
+@app.post("/api/read-aloud")
+async def read_aloud(data: SpeechRequest, request: Request):
+    import sys
+    from fastapi.responses import Response
+    throttle("speech:" + request.client.host, 20)
+    text = " ".join(data.text.split()).replace("[[", "").replace("]]", "")
+    if not text:
+        raise HTTPException(422, "Empty reply")
+    if _speech_slots.locked():
+        raise HTTPException(429, "Audio busy. Please retry.")
+    async with _speech_slots:
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "app.main", "--speech", data.language,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL)
+        try:
+            content, _ = await asyncio.wait_for(proc.communicate(text.encode()), timeout=10)
+        except asyncio.TimeoutError:
+            raise HTTPException(503, "Speech timed out")
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+        if proc.returncode or not content.startswith(b"RIFF") or len(content)>6000000:
+            raise HTTPException(503, "Speech unavailable")
+        return Response(content, media_type="audio/wav", headers={"Cache-Control":"no-store"})
+
+def synthesize(text, language):
+    """Render PCM with eSpeak NG in synchronous mode, inside a short-lived worker."""
+    import ctypes as c
+    import io
+    import wave
+    import espeakng_loader as loader
+
+    lib = loader.load_library()
+    rate = lib.espeak_Initialize(2, 0, loader.get_data_path().encode(), 0)
+    if rate <= 0 or lib.espeak_SetVoiceByName(language.encode()) != 0:
+        raise RuntimeError("Speech engine unavailable")
+    output = io.BytesIO()
+    with wave.open(output, "wb") as audio:
+        audio.setparams((1, 2, rate, 0, "NONE", "PCM"))
+
+        @c.CFUNCTYPE(c.c_int, c.c_void_p, c.c_int, c.c_void_p)
+        def receive(samples, count, events):
+            if samples and count > 0:
+                audio.writeframesraw(c.string_at(samples, count * 2))
+            return int(output.tell() > 6000000)
+
+        lib.espeak_SetSynthCallback(receive)
+        lib.espeak_SetParameter(1, 148, 0)
+        data = text.encode("utf-8")
+        if lib.espeak_Synth(data, c.c_size_t(len(data)+1), 0, 1, 0, 1, None, None):
+            raise RuntimeError("Speech synthesis failed")
+    if output.tell() < 1000:
+        raise RuntimeError("Empty speech")
+    return output.getvalue()
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:2] == ["--speech"]:
+        lang = sys.argv[2]
+        phrase = sys.stdin.buffer.read().decode()
+        if lang in ("hi", "bn"):
+            import re
+            phrase = phrase.translate(str.maketrans("०१२३४५६७८९০১২৩৪৫৬৭৮৯", "01234567890123456789"))
+            phrase = re.sub(r"(?<=\d),(?=\d)", "", phrase)
+            phrase = re.sub(r"₹\s*([\d.]+)", r"\1 रुपये" if lang == "hi" else r"\1 টাকা", phrase)
+        sys.stdout.buffer.write(synthesize(phrase, lang))
