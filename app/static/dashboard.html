@@ -24,10 +24,15 @@ dialog::backdrop{background:#051f2290}body.dark{color-scheme:dark;background:#10
 </style></head><body>
 <button id="theme">Dark</button><b>ASHA &nbsp; / &nbsp; SALES</b>
 <h1>Sales workspace</h1>
-<form id="auth" class="card"><h2>Manager sign in</h2><small>Access your pipeline and review demo requests.</small>
-<input id="tok" type="password" placeholder="Admin token" aria-label="Admin token or email code" required>
-<button class="primary">Sign in</button><button type="button" id="code">Email a sign-in code</button>
-<small>Only the configured manager can receive a code.</small></form>
+<form id="auth" class="card"><h2>Manager sign in</h2>
+<div id="mail">
+<small>Request a code or enter the latest one from your Asha manager sign-in email. It expires in 10 minutes.</small>
+<button type="button" style="margin-top:14px" id="code">Email a sign-in code</button>
+</div>
+<label id="method" for="tok" style="display:block;margin-top:12px">8-digit email code</label>
+<input id="tok" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="Enter all 8 digits" required>
+<button id="login" class="primary">Sign in</button><button type="button" id="switch">Use admin token</button>
+<div id="feedback" role="status" style="margin-top:10px"></div></form>
 <div id="msg" role="status"></div>
 <nav id="tools" hidden><button class="primary" id="add">Add a lead</button><button id="load">Refresh</button>
 <button id="csv">Export CSV</button><button onclick="window.print()">Print / PDF</button><button id="exit">Sign out</button>
@@ -36,25 +41,66 @@ dialog::backdrop{background:#051f2290}body.dark{color-scheme:dark;background:#10
 <dialog id="detail"><button onclick="this.parentElement.close()">Close</button><h2>Conversation</h2><pre id="messages"></pre></dialog>
 <script>
 const $=id=>document.getElementById(id),out=$('out')
-let loading=false,token='',mode='token',items=[],filter='All',current=0
+let loading=false,token='',mode='code',items=[],filter='All',current=0
 function theme(v){document.body.classList.toggle('dark',v);$('theme').textContent=v?'Light':'Dark';localStorage.setItem('asha-theme',v?'dark':'light')}
 theme(localStorage.getItem('asha-theme')==='dark');$('theme').onclick=()=>theme(!document.body.classList.contains('dark'))
-function reset(){current++;token='';items=[];out.replaceChildren();$('messages').textContent='';$('detail').close();$('auth').hidden=false;$('tools').hidden=true;$('tok').value='';mode='token';$('code').textContent='Email a sign-in code';$('tok').placeholder='Admin token'}
+let sending=false,signing=false,retryAt=0
+function refreshControls(){
+ const seconds=Math.ceil((retryAt-Date.now())/1000)
+ $('code').disabled=sending||signing||seconds>0
+ $('code').textContent=sending?'Sending…':seconds>0?'Resend in '+seconds+'s':'Email a sign-in code'
+ $('login').disabled=$('switch').disabled=signing||sending
+}
+function choose(next){
+ mode=next
+ const otp=mode==='code'
+ $('mail').hidden=!otp
+ $('method').textContent=otp?'8-digit email code':'Admin token'
+ $('switch').textContent=otp?'Use admin token':'Use email code'
+ Object.assign($('tok'),{value:'',type:otp?'text':'password',inputMode:otp?'numeric':'text',autocomplete:otp?'one-time-code':'current-password',placeholder:otp?'Enter all 8 digits':'Admin token'})
+ $('feedback').textContent=''
+ $('msg').textContent=''
+ refreshControls()
+}
+$('switch').onclick=()=>{choose(mode==='code'?'token':'code');$('tok').focus()}
+setInterval(()=>{if(retryAt){if(Date.now()>=retryAt)retryAt=0;refreshControls()}},1000)
+function reset(){current++;token='';items=[];out.replaceChildren();$('messages').textContent='';$('detail').close();$('auth').hidden=false;$('tools').hidden=true;choose('code')}
 async function api(path,opts={}){
  const r=await fetch(path,{...opts,headers:{'x-admin-token':token,'content-type':'application/json'},cache:'no-store'})
  const data=await r.json().catch(()=>{throw Error('Service unavailable. Please retry.')})
- if(!r.ok){if(r.status===401&&token)reset();if(r.status===429)throw Error('Please wait a minute and try again.');throw Error(r.status===401?'Sign in again with a valid token or code.':typeof data.detail==='string'?data.detail:'Request failed')}
+ if(!r.ok){if(r.status===401&&token)reset();if(r.status===429){
+  if(path==='/api/access-code')throw Error('A code was requested recently. Enter the latest 8-digit code now, or wait a minute to request another.')
+  throw Error('Too many attempts. Wait a minute before trying again.')
+ }
+ if(r.status===401&&path==='/api/session')throw Error(mode==='code'?'This code is invalid or expired. Use the newest email or request a fresh code.':'Invalid admin token.')
+ throw Error(r.status===401?'Sign in again with a valid token or code.':typeof data.detail==='string'?data.detail:'Request failed')}
  return data
 }
-$('auth').onsubmit=async e=>{e.preventDefault();try{
- const d=await api('/api/session',{method:'POST',body:JSON.stringify({[mode]:$('tok').value.trim()})})
- token=d.session;$('tok').value='';$('auth').hidden=true;$('tools').hidden=false;await load()
-}catch(err){$('msg').textContent=err.message}}
-$('code').onclick=async()=>{try{
- if(mode==='code'){reset();$('code').textContent='Email a sign-in code';return}
- $('code').disabled=true;$('msg').textContent='Sending a sign-in code…'
- await api('/api/access-code',{method:'POST'});mode='code';$('tok').value='';$('tok').placeholder='8-digit code';$('code').textContent='Use token';$('msg').textContent='Check the manager inbox.'
-}catch(err){$('msg').textContent=err.message}finally{$('code').disabled=false}}
+$('auth').onsubmit=async e=>{
+ e.preventDefault()
+ if(signing||sending)return
+ const value=mode==='code'?$('tok').value.replace(/[\s-]/g,''):$('tok').value.trim()
+ if(mode==='code'&&!/^\d{8}$/.test(value)){
+  $('feedback').textContent='Asha uses 8 digits. Enter all 8 digits from the most recent email.'
+  $('tok').focus();return
+ }
+ signing=true;refreshControls();$('feedback').textContent='Signing in…'
+ try{
+  const d=await api('/api/session',{method:'POST',body:JSON.stringify({[mode]:value})})
+  token=d.session;$('tok').value='';$('auth').hidden=true;$('tools').hidden=false;await load()
+ }catch(err){$('feedback').textContent=err.message}
+ finally{signing=false;refreshControls()}
+}
+$('code').onclick=async()=>{
+ if(signing||sending||retryAt>Date.now())return
+ sending=true;refreshControls();$('feedback').textContent='Sending your code…'
+ try{
+  await api('/api/access-code',{method:'POST'})
+  retryAt=Date.now()+60000;$('tok').value=''
+  $('feedback').textContent='Check your manager inbox. You can sign in immediately.'
+ }catch(err){$('feedback').textContent=err.message}
+ finally{sending=false;refreshControls();$('tok').focus()}
+}
 $('exit').onclick=()=>{api('/api/session',{method:'DELETE'}).catch(()=>{});reset();$('msg').textContent='Signed out'}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const table=(t,d)=>{const max=Math.max(1,...Object.values(d));return `<div class="card"><h2>${t}</h2><table>${Object.entries(d).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v}</td><td style="width:50%"><div class="bar" style="width:${100*v/max}%"></div></td></tr>`).join('')||'<tr><td>No data yet</td></tr>'}</table></div>`};
