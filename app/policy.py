@@ -7,9 +7,9 @@ OPT_OUT = re.compile(
 RESUBSCRIBE = re.compile(r"\b(resubscribe|you (can|may) contact me again)\b", re.I)
 DISCOUNT = re.compile(r"\b(discount|cheaper price|best price|better price|knock .{0,15}off|\d+\s*% off|coupon|promo code|waive|reduce the price|lower the price|special (price|offer|rate)|negotiate)\b", re.I)
 HUMAN = re.compile(r"\b((talk|speak|connect|transfer)( me)? (to|with) (a |an )?(human|person|agent|manager|representative|someone)|real (human|person)|call me ?back|complaint|refund|legal|lawyer)\b", re.I)
-BUY = re.compile(r"\b(sign me up|let'?s (go|proceed|start)|i('| a)?m (in|ready)|we('| wi)?ll (take|go with|buy)|i want to (buy|purchase|subscribe)|book (a |the )?demo|(want|like|need) (a |the )?demo|schedule (a |the )?demo|start (a |the )?trial|send (me )?the (invoice|payment link))\b", re.I)
+BUY = re.compile(r"\b(sign me up|let'?s (go|proceed|start)|i('| a)?m (in|ready)|we('| wi)?ll (take|go with|buy)|i want to (buy|purchase|subscribe)|(?:request|book|set up|schedule|arrange) (a |the )?(?:walkthrough|demo)|(want|like|need) (a |the )?demo|schedule (a |the )?demo|start (a |the )?trial|send (me )?the (invoice|payment link))\b", re.I)
 NOT_INTERESTED = re.compile(r"\b(not interested|no thanks|already (bought|purchased|signed)|went with|going with another|we chose)\b", re.I)
-LATER = re.compile(r"\b(later|next (week|month|quarter)|think about it|not sure|maybe|let me (think|check|discuss)|busy)\b", re.I)
+LATER = re.compile(r"\b(later|next (week|month|quarter)|sleep on it|think about it|not sure|maybe|let me (think|check|discuss)|busy)\b", re.I)
 COMPETITORS = {"hubspot": "HubSpot", "freshsales": "Freshsales", "freshworks": "Freshsales", "salesforce": "Salesforce", "excel": "Spreadsheets", "spreadsheet": "Spreadsheets", "google sheets": "Spreadsheets"}
 NEEDS = {
     "mass_email": r"mass e-?mails?|bulk e-?mails?|email campaigns?|newsletters?",
@@ -26,7 +26,10 @@ NUM = r"(\d[\d,]*)"
 def extract(text):
     """Pull lead facts from one message without using an LLM."""
     t, facts = text.lower(), {}
-    m = re.search(NUM + r"\s*[- ]?(?:sales ?)?(?:people|persons?|users?|reps?|employees|members|seats|licen[cs]es|staff)\b", t) \
+    words = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
+    t = re.sub(r"\b(" + "|".join(words) + r")(?= (?:of us|people|users|reps|employees|members|seats)\b)",
+               lambda m: str(words.index(m[0])), t)
+    m = re.search(NUM + r"\s*[- ]?(?:sales ?)?(?:of us|people|persons?|users?|reps?|employees|members|seats|licen[cs]es|staff)\b", t) \
         or re.search(r"(?:team (?:of|size is)|headcount (?:is|of)|we are|we're)\s*" + NUM + r"\b", t)
     if m:
         facts["team_size"] = int(m.group(1).replace(",", ""))
@@ -103,9 +106,15 @@ def missing(facts):
     return [f for f in ("team_size", "needs", "budget", "timeline") if not facts.get(f)]
 
 def intent(text):
+    if re.search("बंद करो|संपर्क मत|যোগাযোগ করবেন না|বন্ধ করুন|message mat karo|band karo", text, re.I):
+        return "opt_out"
     for name, rx in (("opt_out", OPT_OUT), ("human", HUMAN), ("discount", DISCOUNT), ("not_interested", NOT_INTERESTED), ("buy", BUY)):
         if rx.search(text):
             return name
+    if re.search("डेमो चाहिए|ডেমো চাই|demo chahiye", text, re.I):
+        return "buy"
+    if re.search("कीमत|दाम|দাম|kya price|kitna", text, re.I):
+        return "pricing"
     if any(k in text.lower() for k in COMPETITORS):
         return "compare"
     if re.search(r"\b(price|pricing|cost|how much|expensive)\b", text, re.I):
@@ -114,11 +123,15 @@ def intent(text):
         return "undecided"
     return "enquiry"
 
+def score_parts(facts, what):
+    parts = {f: 15 for f in ("team_size", "needs", "budget", "email") if facts.get(f)}
+    if facts.get("timeline") == "now":
+        parts["urgent"] = 20
+    parts[what] = {"buy": 40, "pricing": 10, "compare": 5, "undecided": -5, "not_interested": -40}.get(what, 0)
+    return {k: v for k, v in parts.items() if v}
+
 def score(facts, what):
-    s = 15 * sum(bool(facts.get(f)) for f in ("team_size", "needs", "budget", "email"))
-    s += 20 if facts.get("timeline") == "now" else 0
-    s += {"buy": 40, "pricing": 10, "compare": 5, "undecided": -5, "not_interested": -40}.get(what, 0)
-    return max(0, min(100, s))
+    return max(0, min(100, sum(score_parts(facts, what).values())))
 
 def allowed_amounts(kb, q=None, facts=None):
     amounts = set()

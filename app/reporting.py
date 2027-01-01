@@ -6,7 +6,7 @@ from . import db, llm, channels
 from .config import env
 
 IST = timezone(timedelta(hours=5, minutes=30))
-FUNNEL = ["new", "engaged", "qualified", "proposed", "demo_booked"]
+FUNNEL = ["new", "engaged", "qualified", "proposed", "demo_requested", "demo_booked"]
 
 def _events(kind, since):
     return [dict(json.loads(e["data"]), lead_id=e["lead_id"]) for e in db.rows("SELECT * FROM events WHERE kind=? AND ts>=?", (kind, since))]
@@ -28,8 +28,10 @@ def next_step(lead):
         return "Do not contact."
     if lead["disposition"] == "needs_human":
         return "Sales manager to reply today."
+    if lead["stage"] == "demo_requested":
+        return "Review requested time: " + lead["facts"].get("slot", "pending")
     if lead["stage"] == "demo_booked":
-        return "Confirm the demo slot and prepare for the stated needs."
+        return "Prepare for the confirmed demo."
     if lead["stage"] == "lost":
         return "No action. Review the loss reason."
     if not lead["facts"].get("team_size"):
@@ -38,16 +40,23 @@ def next_step(lead):
         return "Stop automated follow-ups."
     return "Automated follow-up scheduled." if lead["next_followup"] else "Await reply."
 
+def normalized(lead):
+    # Old versions used demo_booked for unconfirmed requests.
+    if lead["stage"] == "demo_booked" and not lead["facts"].get("confirmed"):
+        lead.update(stage="demo_requested", disposition="open")
+    return lead
+
 def leads():
     out = []
     for r in db.rows("SELECT id FROM leads ORDER BY score DESC, updated DESC"):
-        l = db.get_lead(r["id"])
+        l = normalized(db.get_lead(r["id"]))
         out.append({**{k: l[k] for k in ("id", "name", "channel", "stage", "disposition", "plan", "score", "consent", "lost_reason", "followups_sent", "next_followup")},
-                    "summary": summary(l), "next_step": next_step(l)})
+                    "points": l["facts"].get("points", {}), "tone": l["facts"].get("tone", "unknown"),
+                    "slot": l["facts"].get("slot"), "summary": summary(l), "next_step": next_step(l)})
     return out
 
 def metrics(since=0):
-    ls = [db.get_lead(r["id"]) for r in db.rows("SELECT id FROM leads WHERE updated>=?", (since,))]
+    ls = [normalized(db.get_lead(r["id"])) for r in db.rows("SELECT id FROM leads WHERE updated>=?", (since,))]
     turns = _events("turn", since)
     total = len(ls)
     reached = {s: sum(1 for l in ls if l["stage"] in FUNNEL and FUNNEL.index(l["stage"]) >= i) for i, s in enumerate(FUNNEL)}
@@ -83,7 +92,7 @@ def insights(m):
     if drops:
         a, b, n = max(drops, key=lambda d: d[2])
         if n:
-            advice = {"new": "Improve the opening message.", "engaged": "Ask for team size and needs earlier.",
+            advice = {"demo_requested": "Review pending requests and confirm available times.", "new": "Improve the opening message.", "engaged": "Ask for team size and needs earlier.",
                       "qualified": "Show a recommendation and price as soon as team size is known.",
                       "proposed": "Offer two demo slots instead of asking openly, and have a manager call high-score leads."}[a]
             out.append((f"Biggest drop: {n} leads stall between {a} and {b}.", advice))

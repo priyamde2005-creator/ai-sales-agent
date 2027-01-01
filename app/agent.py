@@ -1,5 +1,5 @@
 """One customer turn: understand, decide, write, check, record."""
-import json, time, uuid
+import json, time, uuid, re
 from datetime import datetime, timedelta, timezone
 from . import db, llm, policy, followups, channels
 from .config import knowledge, env
@@ -10,6 +10,8 @@ ACTIONS = {"ask", "recommend", "handle_objection", "propose_demo", "escalate", "
 SYSTEM = """You are Asha, a sales assistant for {business}. You are an AI and say so if asked.
 Goal: understand the customer, recommend the right plan and move them to a booked demo.
 Rules:
+- Match the customer's language including Hindi, Bengali or Hinglish. Never claim a booking is confirmed.
+- Include intent (pricing, compare, undecided or enquiry) and sentiment (positive, hesitant, frustrated or neutral) as additional JSON fields.
 - Use only facts in KNOWLEDGE and CONTEXT. If something is not there, say a human colleague will confirm it.
 - Never offer a discount. Quote rupee amounts exactly as given, and mention that GST is extra. Plan rates are per user per month, even when billed annually.
 - At most 90 words, friendly and plain. Ask at most one question.
@@ -33,15 +35,15 @@ def template_reply(what, facts, q, conflicts):
         c = conflicts[0]
         return f"Just to check: you mentioned {c['field'].replace('_', ' ')} {c['before']} earlier and {c['now']} now. Which is right?"
     miss = policy.missing(facts)
-    if (what == "buy" or facts.get("wants_demo")) and not facts.get("email"):
+    if facts.get("wants_demo") and not facts.get("email"):
         return "Great, I can set up a demo. What's your email address?"
-    if facts.get("wants_demo") and facts.get("email"):
+    if facts.get("wants_demo") and facts.get("email") and what == "buy":
         return "Done. Your demo request is recorded and a colleague will confirm the slot by email."
     if not q:
         return f"Happy to help. {QUESTIONS['team_size']}"
     price = (f"{q['plan']} fits {q['users']} users: ₹{q['team_per_month_annual_billing']:,} a month billed yearly, "
              f"or ₹{q['team_per_month_monthly_billing']:,} billed monthly (GST extra).")
-    tail = QUESTIONS[miss[0]] if miss else "Shall I book a short demo? Reply with your email."
+    tail = QUESTIONS[miss[0]] if miss else "Want a walkthrough? Say “request a demo” and include a sample email."
     return f"{price} {tail}"
 
 def handle(lead_id, text, name="", channel="web", address=""):
@@ -49,12 +51,24 @@ def handle(lead_id, text, name="", channel="web", address=""):
     kb = knowledge()
     lead_id = lead_id or uuid.uuid4().hex
     lead = db.get_lead(lead_id) or db.create_lead(lead_id, name, channel, address)
+    if lead["stage"] == "demo_booked" and not lead["facts"].get("confirmed"):
+        lead.update(stage="demo_requested", disposition="open")
     past = db.history(lead_id)
     returning = bool(past) and time.time() - past[-1]["ts"] > float(env("RETURNING_AFTER_SECONDS", "1800"))
     db.add_message(lead_id, "customer", text)
 
     what = policy.intent(text)
+    tone = ("frustrated" if re.search(r"angry|frustrated|terrible|complaint", text, re.I)
+            else "hesitant" if what == "undecided" or re.search("expensive|unsure", text, re.I)
+            else "positive" if what == "buy" else "neutral")
+    sources = []
     facts, conflicts = policy.merge(lead["facts"], policy.extract(text))
+    if what == "buy" and re.search("demo|walkthrough|डेमो|ডেমো", text, re.I) and lead["consent"]:
+        facts["wants_demo"] = True
+    if what == "opt_out":
+        facts.pop("wants_demo", None)
+    if lead["stage"] == "demo_requested" and not facts.get("slot"):
+        facts["slot"] = _next_slot()
     lead["facts"] = facts
     lead["email"] = facts.get("email") or lead["email"]
     lead["followups_sent"], lead["next_followup"] = 0, None   # they replied, so restart the cadence
@@ -90,11 +104,17 @@ def handle(lead_id, text, name="", channel="web", address=""):
             context = {"lead": facts, "returning": returning, "conflicts": conflicts, "intent": what,
                        "recommended_quote": q, "over_budget": policy.over_budget(facts, q),
                        "still_unknown": policy.missing(facts)}
-            msgs = [{"role": "system", "content": SYSTEM.format(business=kb["business"], knowledge=json.dumps(kb), context=json.dumps(context))}]
+            evidence = retrieve(text, facts, kb)
+            sources = list(evidence["plans"]) + list(evidence["competitors"])
+            msgs = [{"role": "system", "content": SYSTEM.format(business=kb["business"], knowledge=json.dumps(evidence), context=json.dumps(context))}]
             msgs += [{"role": "user" if m["role"] == "customer" else "assistant", "content": m["text"]} for m in past[-8:]]
             msgs.append({"role": "user", "content": text})
             data, meta = llm.chat_json(msgs)
             if data:
+                if what == "enquiry" and data.get("intent") in ("pricing", "compare", "undecided"):
+                    what = data["intent"]
+                if data.get("sentiment") in ("positive", "hesitant", "frustrated", "neutral"):
+                    tone = data["sentiment"]
                 reply = str(data["reply"]).strip()
                 action = data.get("action") if data.get("action") in ACTIONS else "ask"
                 objection = data.get("objection", "none")
@@ -121,12 +141,23 @@ def handle(lead_id, text, name="", channel="web", address=""):
         if what == "opt_out":
             lead.update(stage="lost", disposition="opted_out")
         else:
+            previous = lead["stage"]
             _advance(lead, what, action, facts)
+            if what == "buy" and facts.get("wants_demo") and not lead["email"]:
+                reply = "What email should we use for your demo request? Please use a made-up address here."
+            elif lead["stage"] == "demo_requested" and previous != lead["stage"]:
+                reply = "Demo requested. Proposed time: " + facts["slot"] + ". A manager still needs to confirm."
+            elif lead["stage"] != "demo_booked" and re.search(r"(booked|confirmed|scheduled) (your |the )?demo|demo.{0,25}(confirmed|scheduled|booked)", reply, re.I):
+                reply = "A manager needs to confirm the time before your demo is booked."
 
     for field in conflicts:
         db.event(lead_id, "conflict", **field)
     if objection != "none":
         db.event(lead_id, "objection", type=objection, text=text)
+    facts["tone"] = tone
+    facts["points"] = policy.score_parts(facts, what)
+    if not lead["consent"]:
+        facts.pop("wants_demo", None)
     lead["score"] = policy.score(facts, what)
     followups.plan(lead, what)
     hours = policy.requested_delay_hours(text)
@@ -134,48 +165,58 @@ def handle(lead_id, text, name="", channel="web", address=""):
         due = time.time() + hours * float(env("TIME_SCALE", "3600"))
         if lead["disposition"] == "needs_human":
             db.event(lead_id, "callback", hours_from_now=hours)
-        else:
+        elif lead["next_followup"]:
             lead["next_followup"] = due
             db.event(lead_id, "scheduled", hours_from_now=hours)
     db.save_lead(lead)
     db.add_message(lead_id, "agent", reply)
     meta["total_ms"] = int((time.time() - started) * 1000)
     db.event(lead_id, "turn", intent=what, action=action, violations=len(violations), **meta)
-    return {"lead_id": lead_id, "reply": reply, "intent": what, "action": action, "stage": lead["stage"],
+    return {"lead_id": lead_id, "sources": sources, "reply": reply, "intent": what, "action": action, "stage": lead["stage"],
             "disposition": lead["disposition"], "score": lead["score"], "plan": lead["plan"], "model": meta["model"]}
+
+def retrieve(text, facts, kb):
+    """Select catalog entries by explicit names, feature overlap and the policy quote."""
+    terms = set(re.findall(r"[a-z]{4,}", text.lower()))
+    plans = {name: row for name, row in kb["plans"].items()
+             if name.lower() in text.lower() or name == policy.recommend(facts)
+             or terms.intersection(re.findall(r"[a-z]{4,}", " ".join(row["features"]).lower()))}
+    if not plans or re.search(r"all plans|compare plans|all editions", text, re.I):
+        plans = kb["plans"]
+    rivals = {k: v for k, v in kb["competitors"].items() if k in facts.get("competitors", [])}
+    return dict(kb, plans=plans, competitors=rivals)
 
 def _next_slot():
     d = datetime.now(IST) + timedelta(days=1)
     while d.weekday() >= 5:
         d += timedelta(days=1)
-    return d.strftime("%a %d %b, 11:00 IST")
+    return d.strftime("%Y-%m-%d 11:00 IST")
 
 def _quote(facts, kb):
     plan = policy.recommend(facts)
     return policy.quote(plan, facts["team_size"], kb) if plan else None
 
 def _advance(lead, what, action, facts):
-    """Funnel stages: new > engaged > qualified > proposed > demo_booked (conversion), or lost."""
-    order = ["new", "engaged", "qualified", "proposed", "demo_booked"]
+    """Funnel stages: new > engaged > qualified > proposed > demo_requested > demo_booked (conversion), or lost."""
+    order = ["new", "engaged", "qualified", "proposed", "demo_requested", "demo_booked"]
     stage = lead["stage"] if lead["stage"] in order else "engaged"
     target = "engaged"
     if facts.get("team_size") and (facts.get("needs") or facts.get("budget")):
         target = "qualified"
     if facts.get("team_size") and action in ("recommend", "handle_objection", "propose_demo"):
         target = "proposed"
-    if what == "buy":
-        facts["wants_demo"] = True
-    if facts.get("wants_demo") and lead["email"]:
-        target = "demo_booked"
-        if stage != "demo_booked":
-            slot = _next_slot()
-            db.event(lead["id"], "conversion", plan=lead["plan"], users=facts.get("team_size"), demo_slot=slot)
-            channels.send(lead, "Your CRM demo request", f"Your demo request is recorded. Proposed slot: {slot}. A colleague will confirm it.")
+    if facts.get("wants_demo") and lead["email"] and what not in ("not_interested","human","discount") and stage != "demo_booked":
+        target = "demo_requested"
+        if stage != "demo_requested":
+            slot = facts["slot"] = _next_slot()
+            db.event(lead["id"], "demo_requested", plan=lead["plan"], users=facts.get("team_size"), demo_slot=slot)
+
     lead["stage"] = max(stage, target, key=order.index)
     waiting = lead["disposition"] == "needs_human"    # stays until a human resolves it
     lead["disposition"] = "converted" if lead["stage"] == "demo_booked" else "needs_human" if waiting else "open"
     lead["lost_reason"] = None
     if what == "not_interested":
+        facts.pop("wants_demo", None)
         lead.update(stage="lost", disposition="lost", lost_reason="chose a competitor" if facts.get("competitors") else "not interested")
     elif action == "escalate" and lead["disposition"] == "open":
         lead["disposition"] = "needs_human"

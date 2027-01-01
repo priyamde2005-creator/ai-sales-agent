@@ -81,7 +81,17 @@ def test_demo_booking_is_a_conversion():
     r = say("I want a demo", r["lead_id"])
     assert "email" in r["reply"].lower()
     r = say("asha.test@example.com", r["lead_id"])
-    assert r["stage"] == "demo_booked" and r["disposition"] == "converted"
+    assert r["stage"] == "demo_requested"
+    assert reporting.metrics()["conversions"] == 0
+    assert db.get_lead(r["lead_id"])["next_followup"] is None
+    client = TestClient(app)
+    path = "/api/leads/" + r["lead_id"] + "/confirm"
+    body = {"start": "2099-01-01T11:00"}
+    headers = {"x-admin-token": "test-token"}
+    assert client.post(path, json=body).status_code == 401
+    assert client.post(path, json=body, headers=headers).status_code == 200
+    assert client.post(path, json=body, headers=headers).status_code == 409
+    assert db.get_lead(r["lead_id"])["stage"] == "demo_booked"
     assert reporting.metrics()["conversions"] == 1
 
 def test_telegram_word_stop_and_false_positives():
@@ -112,3 +122,43 @@ def test_model_catches_an_opt_out_the_rules_miss(monkeypatch):
                         {"model": "fake", "latency_ms": 1, "tokens_in": 1, "tokens_out": 1, "cost_usd": 0, "errors": []}))
     r = say("I would rather not hear from you")
     assert r["disposition"] == "opted_out" and db.get_lead(r["lead_id"])["next_followup"] is None
+
+def test_competing_tick_and_stop_during_delivery(monkeypatch):
+    r = say("We are 10 users")
+    lead = r["lead_id"]
+    db.run("UPDATE leads SET next_followup=1 WHERE id=?", (lead,))
+    def deliver(*args):
+        assert followups.run_due() == []
+        say("STOP", lead)
+        return "web", "stored"
+    monkeypatch.setattr(followups.channels, "send", deliver)
+    assert len(followups.run_due()) == 1
+    assert not db.get_lead(lead)["consent"]
+    assert db.get_lead(lead)["next_followup"] is None
+
+def test_catalog_and_explanation():
+    r = say("There are twenty of us and we need automation")
+    assert "Professional" in r["sources"]
+    assert reporting.leads()[0]["points"] == {"team_size": 15, "needs": 15}
+    assert policy.intent("Could you set up a walkthrough for us?") == "buy"
+    for stop in ("बंद करो", "বন্ধ করুন", "message mat karo"):
+        assert policy.intent(stop) == "opt_out"
+
+def test_manager_session():
+    client = TestClient(app)
+    login = client.post("/api/session", json={"token": "test-token"})
+    h = {"x-admin-token": login.json()["session"]}
+    assert client.get("/api/dashboard", headers=h).status_code == 200
+    client.delete("/api/session", headers=h)
+    assert client.get("/api/dashboard", headers=h).status_code == 401
+
+def test_telegram_retry(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_SECRET", "test")
+    lead_id = time.time_ns()
+    monkeypatch.setattr(followups.channels, "telegram", lambda *args: None)
+    client = TestClient(app)
+    for _ in range(2):
+        response = client.post("/api/telegram", headers={"X-Telegram-Bot-Api-Secret-Token": "test"},
+            json={"update_id": int(lead_id), "message":{"text":"Hi", "chat":{"id": 12}}})
+        assert response.status_code == 200
+    assert len(db.history("tg-12")) == 2

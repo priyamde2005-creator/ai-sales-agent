@@ -9,34 +9,107 @@ table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px 8px;
 .bar{height:8px;background:#24449c;border-radius:4px}
 button,input{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid #c5c9d5;background:#fff;cursor:pointer;margin:0 6px 6px 0}
 pre{white-space:pre-wrap;margin:0}
+body{max-width:1340px;margin:auto;background:#f2f6f4;color:#193633;padding:24px}
+h1{font:32px Georgia,serif;margin:16px 0 24px}h2{font-size:18px}.card{border-color:#d9e6e0;padding:18px;border-radius:16px}
+.grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr))}.bar,.primary{background:#136650;color:white}
+button,input,select{font:inherit;border:1px solid #cbdad5;padding:9px;border-radius:10px;max-width:100%;box-sizing:border-box}
+button:hover{border-color:#126451}small,summary{color:#53756d}small{display:block}summary{cursor:pointer}
+#auth{max-width:395px;margin:9vh auto;padding:30px}#tok{width:100%;margin:14px 0}#msg{display:block;margin:10px auto;max-width:540px}
+#tools{margin-bottom:12px}a{color:inherit}#theme{float:right}td{min-width:80px}td:last-child{min-width:150px}
+#list td:nth-child(5){min-width:210px}dialog{max-width:min(550px,85vw);max-height:75vh;border-radius:16px;border:1px solid #adccc0}
+dialog::backdrop{background:#051f2290}body.dark{color-scheme:dark;background:#101c20;color:#f2fcf7}
+.dark :is(.card,input,button,select,dialog){background:#1b2b30;border-color:#38504e;color:inherit}
+.dark td,.dark th{border-color:#38504e}.dark small,.dark summary{color:#acccc4}.dark .primary{background:#126451}
+@media print{#tools,#theme,button,select,nav,dialog{display:none}.card{break-inside:avoid;overflow:visible}body{font-size:10px;padding:0}table td{min-width:0!important}}
 </style></head><body>
-<h1>Sales dashboard</h1>
-<div class="card"><input type="password" id="tok" placeholder="Admin token" aria-label="Admin token"><button id="load">Load</button>
-<button data-a="fast-forward">Run follow-ups now</button><button data-a="report">Send report now</button><button data-a="toggle-failure">Toggle AI outage</button>
-<button id="add">Add a lead</button> <span id="msg" aria-live="polite"></span></div>
+<button id="theme">Dark</button><b>ASHA &nbsp; / &nbsp; SALES</b>
+<h1>Sales workspace</h1>
+<form id="auth" class="card"><h2>Manager sign in</h2><small>Access your pipeline and review demo requests.</small>
+<input id="tok" type="password" placeholder="Admin token" aria-label="Admin token or email code" required>
+<button class="primary">Sign in</button><button type="button" id="code">Email a sign-in code</button>
+<small>Only the configured manager can receive a code.</small></form>
+<div id="msg" role="status"></div>
+<nav id="tools" hidden><button class="primary" id="add">Add a lead</button><button id="load">Refresh</button>
+<button id="csv">Export CSV</button><button onclick="window.print()">Print / PDF</button><button id="exit">Sign out</button>
+<details><summary>Manager tools</summary><button data-a="fast-forward">Run follow-ups now</button><button data-a="report">Send report now</button><button data-a="toggle-failure">Toggle AI outage</button></details></nav>
 <div id="out"></div>
+<dialog id="detail"><button onclick="this.parentElement.close()">Close</button><h2>Conversation</h2><pre id="messages"></pre></dialog>
 <script>
-const $=id=>document.getElementById(id),out=$('out');
-try{$('tok').value=sessionStorage.getItem('tok')||''}catch(e){}
+const $=id=>document.getElementById(id),out=$('out')
+let token='',mode='token',items=[],filter='All',current=0
+function theme(v){document.body.classList.toggle('dark',v);$('theme').textContent=v?'Light':'Dark';localStorage.setItem('asha-theme',v?'dark':'light')}
+theme(localStorage.getItem('asha-theme')==='dark');$('theme').onclick=()=>theme(!document.body.classList.contains('dark'))
+function reset(){current++;token='';items=[];out.replaceChildren();$('messages').textContent='';$('detail').close();$('auth').hidden=false;$('tools').hidden=true;$('tok').value='';mode='token';$('tok').placeholder='Admin token'}
+async function api(path,opts={}){
+ const r=await fetch(path,{...opts,headers:{'x-admin-token':token,'content-type':'application/json'},cache:'no-store'})
+ const data=await r.json()
+ if(!r.ok){if(r.status===401&&token)reset();throw Error(r.status===401?'Sign in again with a valid token or code.':typeof data.detail==='string'?data.detail:'Request failed')}
+ return data
+}
+$('auth').onsubmit=async e=>{e.preventDefault();try{
+ const d=await api('/api/session',{method:'POST',body:JSON.stringify({[mode]:$('tok').value.trim()})})
+ token=d.session;$('tok').value='';$('auth').hidden=true;$('tools').hidden=false;await load()
+}catch(err){$('msg').textContent=err.message}}
+$('code').onclick=async()=>{try{
+ if(mode==='code'){reset();$('code').textContent='Email a sign-in code';return}
+ await api('/api/access-code',{method:'POST'});mode='code';$('tok').value='';$('tok').placeholder='8-digit code';$('code').textContent='Use token';$('msg').textContent='Check the manager inbox.'
+}catch(err){$('msg').textContent=err.message}}
+$('exit').onclick=()=>{api('/api/session',{method:'DELETE'}).catch(()=>{});reset();$('msg').textContent='Signed out'}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-async function api(path,opts={}){const tok=$('tok').value;try{sessionStorage.setItem('tok',tok)}catch(e){}
- const r=await fetch(path,{...opts,headers:{'x-admin-token':tok,'content-type':'application/json'}});
- if(!r.ok)throw new Error(r.status===401?'Wrong admin token':'Request failed: '+r.status);return r.json()}
 const table=(t,d)=>{const max=Math.max(1,...Object.values(d));return `<div class="card"><h2>${t}</h2><table>${Object.entries(d).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v}</td><td style="width:50%"><div class="bar" style="width:${100*v/max}%"></div></td></tr>`).join('')||'<tr><td>No data yet</td></tr>'}</table></div>`};
 const stat=(t,v)=>`<div class="card">${t}<div class="big">${v}</div></div>`;
-async function load(){try{const d=await api('/api/dashboard'),m=d.metrics,a=m.ai;
+async function load(){const n=++current;try{const d=await api('/api/dashboard'),m=d.metrics,a=m.ai;if(n!==current||!token)return;items=d.leads;
  $('msg').textContent=d.forced_failure?'AI outage is being simulated':'';
  out.innerHTML=`<div class="grid">${stat('Leads',m.leads)}${stat('Demo bookings',m.conversions)}${stat('Conversion rate',m.conversion_rate_pct+'%')}${stat('Escalations',m.escalations)}${stat('p50 reply time',a.p50_latency_ms+' ms')}${stat('AI cost','$'+a.cost_usd)}${stat('Fallback rate',a.fallback_rate_pct+'%')}${stat('Blocked drafts',a.guardrail_blocks)}</div>
+ <div class="card"><h2>Lead queue &nbsp; <select id="filter" aria-label="Filter leads"></select></h2><small>Hot ≥ 60 · Warm ≥ 30 · Cold &lt; 30. Scores are capped at 100. Times in IST.</small><table id="list"></table></div>
  <div class="card"><h2>Patterns and actions</h2><ul>${d.insights.map(i=>`<li>${esc(i[0])} <b>${esc(i[1])}</b></li>`).join('')||'<li>No data yet</li>'}</ul></div>
  <div class="grid">${table('Funnel',m.funnel)}${table('Product demand',m.product_demand)}${table('Objections',m.objections)}${table('Customer intent',m.intents)}${table('Dispositions',m.dispositions)}${table('Lost reasons',m.lost_reasons)}</div>
- <div class="card"><h2>Leads</h2><table><tr><th>Lead</th><th>Score</th><th>Stage</th><th>Status</th><th>Plan</th><th>Summary</th><th>Next step</th></tr>${d.leads.map(l=>`<tr><td>${esc(l.name||l.id.slice(0,8))}</td><td>${l.score}</td><td>${l.stage}</td><td>${l.disposition}${l.disposition==='needs_human'?` <button data-r="${esc(l.id)}">Reply</button>`:''}</td><td>${esc(l.plan||'')}</td><td>${esc(l.summary)}</td><td>${esc(l.next_step)}</td></tr>`).join('')}</table></div>
  <div class="card"><h2>Latest report</h2><pre>${esc(d.reports[0]?`Delivered to: ${d.reports[0].delivered}\n\n${d.reports[0].body}`:'No report yet')}</pre></div>`;
+ for(const f of ['All','Hot','Warm','Cold','Pending demos','Needs human'])$('filter').add(new Option(f,f))
+ $('filter').value=filter;$('filter').onchange=e=>{filter=e.target.value;render()};render()
  }catch(e){$('msg').textContent=e.message}}
+
+const heat=l=>l.score>=60?'Hot':l.score>=30?'Warm':'Cold'
+function calendar(slot){
+ const t=Date.parse(slot.replace(' IST','').replace(' ','T')+'+05:30')
+ if(!Number.isFinite(t))return ''
+ const stamp=t=>new Date(t).toISOString().replace(/[-:]/g,'').split('.')[0]+'Z'
+ return '<a target="_blank" rel="noopener noreferrer" href="https://calendar.google.com/calendar/render?action=TEMPLATE&text=CRM%20demo&dates='+stamp(t)+'/'+stamp(t+1200000)+'">Add to Google Calendar</a>'
+}
+function render(){
+ $('list').innerHTML='<tr><th>Lead</th><th>Score</th><th>Stage</th><th>Tone</th><th>Summary</th><th>Next step</th></tr>'+items.map((l,i)=>{
+ if(filter!=='All'&&filter!==heat(l)&&!(filter==='Pending demos'&&l.stage==='demo_requested')&&!(filter==='Needs human'&&l.disposition==='needs_human'))return ''
+ const points=Object.entries(l.points).map(([k,v])=>esc(k.replaceAll('_',' '))+' '+(v>0?'+':'')+v).join(', ')
+ return `<tr><td><b>${esc(l.name||l.id.slice(0,8))}</b><small>${esc(l.channel)}</small><button data-history="${i}">History</button></td>
+ <td><b>${l.score} · ${heat(l)}</b><small>${points||'No points recorded'}</small></td>
+ <td>${esc(l.stage.replaceAll('_',' '))}<small>${esc(l.disposition)}</small></td><td>${esc(l.tone)}</td>
+ <td><b>${esc(l.plan)}</b><br>${esc(l.summary)}</td><td>${esc(l.next_step)}<br>
+ ${l.consent&&l.stage==='demo_requested'?`<input id="slot${i}" aria-label="Demo time IST" type="datetime-local" step="1800" value="${esc((l.slot||'').replace(' IST','').replace(' ','T'))}"><button data-confirm="${i}">Confirm demo</button>`:''}
+ ${l.stage==='demo_booked'?esc(l.slot)+' '+calendar(l.slot):''}
+ ${l.consent&&l.stage!=='lost'?`<button data-r="${esc(l.id)}">Reply</button>`:''}</td></tr>`
+ }).join('')
+}
+$('csv').onclick=()=>{
+ const cols=['id','name','channel','stage','disposition','score','tone','plan','summary','next_step','slot']
+ const quote=v=>'"'+String(v??'').replace(/^([\s]*[=+@-])/,"'$1").replaceAll('"','""')+'"'
+ const data=[cols.join(','),...items.map(l=>cols.map(k=>quote(l[k])).join(','))].join('\r\n')
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+data],{type:'text/csv'}));a.download='asha-leads.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+setInterval(()=>{if(token&&!document.hidden&&!$('detail').open&&!document.activeElement.matches('input,select')&&!document.querySelector('input[type=datetime-local]:invalid')&&![...document.querySelectorAll('input[type=datetime-local]')].some(x=>x.value!==x.defaultValue))load()},30000)
 $('load').onclick=load;
 document.addEventListener('click',async e=>{const b=e.target;try{
- if(b.dataset.a){await api('/api/admin/'+b.dataset.a,{method:'POST'});await load()}
- if(b.dataset.r){const text=prompt('Your reply to the customer');if(text){await api(`/api/leads/${b.dataset.r}/reply`,{method:'POST',body:JSON.stringify({text})});await load()}}
+ if(b.dataset.history!==undefined){
+ const l=items[b.dataset.history],rows=await api('/api/leads/'+encodeURIComponent(l.id)+'/conversation')
+ if(!token)return
+ $('messages').textContent=rows.map(m=>m.role+' · '+new Date(m.ts*1000).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+'\n'+m.text).join('\n\n')||'No messages';$('detail').showModal()
+ }
+ if(b.dataset.confirm!==undefined){
+ const i=b.dataset.confirm,start=$('slot'+i).value
+ if(start&&confirm('Confirm '+start+' IST in Asha?')){await api('/api/leads/'+encodeURIComponent(items[i].id)+'/confirm',{method:'POST',body:JSON.stringify({start})});await load()}
+ }
+ if(b.dataset.a&&confirm(b.textContent+'?')){await api('/api/admin/'+b.dataset.a,{method:'POST'});await load()}
+ if(b.dataset.r){const text=prompt('Your reply to the customer');if(text){await api(`/api/leads/${encodeURIComponent(b.dataset.r)}/reply`,{method:'POST',body:JSON.stringify({text})});await load()}}
  if(b.id==='add'){const name=prompt('Made-up lead name');if(name){const r=await api('/api/leads',{method:'POST',body:JSON.stringify({name,consent:confirm('Has this lead given consent to be contacted?')})});await load();$('msg').textContent='Outreach: '+r.outreach}}
 }catch(err){$('msg').textContent=err.message}});
-if($('tok').value)load();
+
 </script></body></html>
