@@ -1,4 +1,4 @@
-# Asha 2.0 · AI Sales Agent (Zoho CRM demo)
+# Asha · AI Sales Agent (Zoho CRM demo)
 
 **Asha** is an AI sales agent that talks to a prospective customer, finds out what they need, recommends the right Zoho CRM plan with the correct price, handles objections, books a demo, follows up on its own, and sends the sales manager a daily report with recommended actions.
 
