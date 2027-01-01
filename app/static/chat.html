@@ -32,7 +32,7 @@ ul{font-size:13px;padding-left:19px}#mobile{display:none}a{color:var(--accent)}.
 <nav><button id="mobile">Plans</button><button id="resume">Resume</button><button id="reset">New chat</button><button id="theme">Dark</button></nav></header>
 <section><article>
 <div id="log" aria-live="polite"></div>
-<footer><div class="row"><select id="lang" aria-label="Voice language"><option value="en-IN">English</option><option value="hi-IN">हिन्दी</option><option value="bn-IN">বাংলা</option></select><button id="listen">Read aloud</button><small id="state" role="status"></small></div>
+<footer><div class="row"><label for="lang">Replies</label><select id="lang" aria-label="Reply and voice language"><option value="en-IN">English</option><option value="hi-IN">हिन्दी</option><option value="bn-IN">বাংলা</option></select><button id="listen">Read aloud</button><small id="state" style="overflow-wrap:anywhere" role="status"></small></div>
 <div id="tips" style="margin-top:10px"><button>Compare plans</button><button>Price for 8 users</button><button>Request a demo</button><button>Talk to a human</button></div>
 <form id="chat"><input id="text" aria-label="Message" placeholder="Ask Asha about your team…" maxlength="1500" autocomplete="off" required><button type="button" id="mic">Dictate</button><button class="primary" id="send">Send</button></form>
 <small>Student demo · Unaffiliated with Zoho. Use fictional details. Send STOP to opt out.</small></footer></article>
@@ -70,7 +70,25 @@ fetch('/api/catalog').then(r=>r.json()).then(data=>{
  catalog=data.plans;for(const name of Object.keys(catalog))el('plan').add(new Option(name,name))
  el('plan').value='Standard';el('source').textContent='Demo catalog · '+data.checked_on+'. '+data.source;calc()
 }).catch(()=>el('total').textContent='Catalog unavailable')
-el('plans').oninput=calc
+el('plans').oninput=()=>{calc();refreshTips()}
+const lang=el('lang'),language=()=>lang.value.slice(0,2)
+if(['hi-IN','bn-IN','en-IN'].includes(read('replyLang')))lang.value=read('replyLang')
+const wording=(en,hi,bn)=>({en,hi,bn})[language()]
+let lastSent='',lastTime=0
+function refreshTips(){
+ const size=el('size').value||8
+ const tips=el('tips').children
+ tips[0].textContent=wording('Compare plans','प्लान की तुलना','প্ল্যান তুলনা')
+ tips[1].textContent=wording('Price for '+size+' users',size+' लोगों की कीमत',size+' জনের দাম')
+ tips[2].textContent=wording('Request a demo','डेमो चाहिए','ডেমো চাই')
+ tips[3].textContent=wording('Talk to a human','मैनेजर से बात करें','ম্যানেজারের সাথে কথা বলুন')
+}
+lang.onchange=()=>{
+ save('replyLang',lang.value);refreshTips();window.speechSynthesis?.cancel()
+ state.textContent=wording('New replies in English','अब जवाब हिन्दी में मिलेंगे','এখন উত্তর বাংলায় পাবেন')
+ if(!id)greet()
+}
+refreshTips()
 let id=read('lead')||null,busy=false,revision=0,historyKey='',last='',loading=false
 function add(role,text){
  const d=document.createElement('div');d.className='m '+role;d.textContent=text;log.append(d)
@@ -79,7 +97,7 @@ function add(role,text){
 }
 function greet(){
  log.innerHTML='<div class="tag">ASHA &nbsp; / &nbsp; AI SALES ASSISTANT</div><h1>Find the right CRM plan.</h1>'
- add('agent','Hi, I’m Asha. How many people are on your team, and what would you like to do with your CRM?')
+ add('agent',wording('Hi, I’m Asha. How many people are on your team, and what would you like to do with your CRM?','नमस्ते, मैं आशा हूँ। आपकी टीम में कितने लोग हैं?','নমস্কার, আমি আশা। আপনার দলে কতজন আছেন?'))
 }
 async function sync(){
  if(!id||busy||loading)return
@@ -90,7 +108,13 @@ async function sync(){
   if(!r.ok)throw Error()
   const rows=await r.json(),k=JSON.stringify(rows)
   if(start!==revision||k===historyKey)return
-  historyKey=k;greet();for(const m of rows)add(m.role,m.text)
+  historyKey=k;greet()
+  for(let i=0;i<rows.length;i++){
+   const m=rows[i],next=rows[i+1]
+   if(i>=2&&m.role==='customer'&&next?.role==='agent'&&rows[i-2].role==='customer'&&
+     rows[i-2].text===m.text&&rows[i-1].text===next.text&&m.ts-rows[i-2].ts<60){i++;continue}
+   add(m.role,m.text)
+  }
  }catch{if(start===revision)state.textContent='History unavailable. Retrying…'}finally{loading=false}
 }
 el('resume').onclick=()=>{
@@ -101,31 +125,81 @@ el('resume').onclick=()=>{
  revision++;id=code;historyKey='';save('lead',id);greet();sync()
 }
 el('reset').onclick=()=>{if(busy)return;revision++;id=null;historyKey='';save('lead','');input.value='';state.textContent='';window.speechSynthesis?.cancel();greet()}
-el('tips').onclick=e=>{if(e.target.tagName==='BUTTON'){input.value=e.target.textContent;input.focus()}}
+el('tips').onclick=e=>{
+ if(e.target.tagName!=='BUTTON'||busy)return
+ const i=[...el('tips').children].indexOf(e.target)
+ if(i===1&&(!el('size').value||!el('size').checkValidity())){state.textContent='Enter a valid team size';return}
+ if(input.value.trim()&&!confirm('Replace the current draft and send this question?'))return
+ input.value=['Compare plans','Price for '+el('size').value+' users','Request a demo','Talk to a human'][i]
+ el('chat').requestSubmit()
+}
 el('chat').onsubmit=async e=>{
  e.preventDefault();const text=input.value.trim();if(!text||busy)return
- busy=true;revision++;el('send').disabled=el('reset').disabled=true;input.value='';add('customer',text);state.textContent='Asha is typing…'
+ const signature=[id,language(),text.toLowerCase()].join('|')
+ if(lastSent===signature&&Date.now()-lastTime<30000){
+  state.textContent=wording('Already sent. See the reply above.','यह सवाल भेजा जा चुका है।','এই প্রশ্নটি আগেই পাঠানো হয়েছে।')
+  input.value='';log.scrollTop=log.scrollHeight;return
+ }
+ busy=true;lang.disabled=true;revision++;el('send').disabled=el('reset').disabled=true;input.value='';add('customer',text);state.textContent='Asha is typing…'
  try{
-  const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,lead_id:id})})
+  const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,lead_id:id,language:language()})})
   if(!r.ok)throw Error(r.status===429?'Please wait a minute.':'Could not send. Please retry.')
   const data=await r.json();id=data.lead_id;save('lead',id);add('agent',data.reply)
+  lastSent=[id,language(),text.toLowerCase()].join('|');lastTime=Date.now()
   state.textContent=data.sources?.length?'Catalog · '+data.sources.join(', '):''
  }catch(err){state.textContent=err.message;if(!input.value)input.value=text}
- finally{busy=false;el('send').disabled=el('reset').disabled=false;input.focus();sync()}
+ finally{busy=false;lang.disabled=false;el('send').disabled=el('reset').disabled=false;input.focus();sync()}
 }
-const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition
-el('mic').hidden=!Recognition
-el('mic').onclick=()=>{
- const rec=new Recognition();rec.lang=el('lang').value
- rec.onresult=e=>{input.value=e.results[0][0].transcript;state.textContent='Review before sending'}
- rec.onerror=()=>state.textContent='Dictation unavailable'
- rec.onend=()=>{el('mic').disabled=false;if(state.textContent==='Listening…')state.textContent=''}
- el('mic').disabled=true;state.textContent='Listening…';rec.start()
+const mic=el('mic'),listen=el('listen')
+let active=null
+function voiceHint(){return navigator.platform.startsWith('Win')?'Click the message box and press Windows + H.':'Try your keyboard microphone.'}
+function idle(){
+ active=null;mic.textContent='Dictate';mic.disabled=false;lang.disabled=busy
 }
-el('listen').hidden=!window.speechSynthesis
-el('listen').onclick=()=>{
- if(speechSynthesis.speaking){speechSynthesis.cancel();return}
- const u=new SpeechSynthesisUtterance(last);u.lang=el('lang').value;speechSynthesis.speak(u)
+mic.onclick=async()=>{
+ if(active){active.stop();return}
+ if(busy)return
+ if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){input.focus();state.textContent=voiceHint();return}
+ if(!confirm('Record up to 20 seconds? When you stop, Asha sends this clip to Groq for transcription. Review the text before sending it in chat.'))return
+ mic.disabled=true;lang.disabled=true
+ let stream,timer
+ const release=()=>{clearTimeout(timer);stream?.getTracks().forEach(t=>t.stop())}
+ try{
+  stream=await navigator.mediaDevices.getUserMedia({audio:true})
+  const rec=new MediaRecorder(stream),chunks=[],code=language()
+  rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
+  rec.onerror=()=>{release();state.textContent=voiceHint();idle()}
+  rec.onstop=async()=>{
+   release();active=null;mic.disabled=true;mic.textContent='Wait…';state.textContent='Transcribing…'
+   try{
+    const clip=new Blob(chunks,{type:rec.mimeType||chunks[0]?.type||'audio/webm'})
+    const r=await fetch('/api/dictate?language='+code,{method:'POST',headers:{'X-Voice-Consent':'yes'},body:clip})
+    const data=await r.json()
+    if(!r.ok)throw Error(data.detail||'Unable to transcribe.')
+    input.value=(input.value+' '+data.text).trim().slice(0,1500);input.focus()
+    state.textContent=wording('Review before sending','भेजने से पहले जाँचें','পাঠানোর আগে দেখে নিন')
+   }catch(err){state.textContent=err.message+' '+voiceHint()}finally{idle()}
+  }
+  rec.start();active=rec;mic.textContent='Stop';mic.disabled=false;state.textContent='Listening… Tap Stop when finished.'
+  timer=setTimeout(()=>{if(rec.state==='recording')rec.stop()},20000)
+ }catch(err){
+  release();idle();input.focus()
+  state.textContent=(err.name==='NotAllowedError'?'Allow microphone access in site settings. ':'Check your microphone. ')+voiceHint()
+ }
+}
+window.addEventListener('pagehide',()=>{if(active){active.onstop=null;active.stream.getTracks().forEach(t=>t.stop())}})
+listen.onclick=()=>{
+ const synth=window.speechSynthesis
+ if(!synth){state.textContent='Speech playback unavailable on this device.';return}
+ if(synth.speaking){synth.cancel();listen.textContent='Read aloud';return}
+ const u=new SpeechSynthesisUtterance(last)
+ u.lang=/[ঀ-৿]/.test(last)?'bn-IN':/[ऀ-ॿ]/.test(last)?'hi-IN':'en-IN'
+ const voice=synth.getVoices().find(v=>v.lang.startsWith(u.lang.slice(0,2)))
+ if(voice)u.voice=voice
+ u.onstart=()=>{listen.textContent='Stop audio';state.textContent=''}
+ u.onend=()=>listen.textContent='Read aloud'
+ u.onerror=e=>{listen.textContent='Read aloud';if(!['interrupted','canceled'].includes(e.error))state.textContent='Check your device voice pack for '+u.lang}
+ synth.speak(u)
 }
 greet();sync();setInterval(()=>{if(!document.hidden)sync()},6000)
 </script></body></html>
