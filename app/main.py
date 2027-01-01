@@ -49,6 +49,7 @@ def public_id(lead_id):
         raise HTTPException(403, "not available")
 
 class Chat(BaseModel):
+    language: str = Field(default="auto", pattern="^(auto|en|hi|bn)$")
     text: str = Field(min_length=1, max_length=1500)
     lead_id: str | None = Field(None, max_length=64)
     name: str = Field("", max_length=80)
@@ -78,7 +79,7 @@ def health():
 def chat(c: Chat, request: Request):
     public_id(c.lead_id)
     throttle(request.headers.get("x-forwarded-for", request.client.host).split(",")[-1].strip())
-    return agent.handle(c.lead_id, c.text, c.name)
+    return agent.handle(c.lead_id, c.text, c.name, language=c.language)
 
 @app.get("/api/history/{lead_id}")
 def chat_history(lead_id: str):
@@ -257,3 +258,38 @@ def confirm(lead_id: str, slot: Slot, x_admin_token: str | None = Header(None)):
     if lead["channel"] == "telegram" and env("TELEGRAM_BOT_TOKEN"):
         channels.send(lead, "CRM demo confirmed", message)
     return {"slot": label}
+
+@app.post("/api/dictate")
+async def dictate(request: Request, language: str = "en"):
+    """Transcribe a short user-approved recording without saving it in the lead history."""
+    import httpx
+    if language not in ("en", "hi", "bn"):
+        raise HTTPException(400, "Unknown language")
+    mime = request.headers.get("content-type", "").split(";")[0]
+    ext = {"audio/webm":"webm","audio/mp4":"mp4","audio/ogg":"ogg"}.get(mime)
+    if not ext or request.headers.get("x-voice-consent") != "yes":
+        raise HTTPException(400, "Recording approval or audio format missing")
+    key = env("GROQ_API_KEY")
+    if not key:
+        raise HTTPException(503, "Voice transcription is not configured")
+    throttle("voice:"+request.client.host, 6)
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 1500000:
+            raise HTTPException(413, "Try a shorter recording")
+        body.extend(chunk)
+    if len(body)<100:
+        raise HTTPException(400, "No sound recorded")
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            r = await client.post("https://api.groq.com/openai/v1/audio/transcriptions",
+                headers={"Authorization": "Bearer " + key},
+                data={"model":"whisper-large-v3-turbo","language":language},
+                files={"file":("voice."+ext,bytes(body),mime)})
+            r.raise_for_status()
+            result = r.json().get("text","").strip()
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "Transcription unavailable. Try keyboard dictation.")
+    if not result:
+        raise HTTPException(422, "No speech detected. Try again.")
+    return {"text":result[:1500]}
