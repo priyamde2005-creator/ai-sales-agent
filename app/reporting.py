@@ -46,17 +46,23 @@ def normalized(lead):
         lead.update(stage="demo_requested", disposition="open")
     return lead
 
-def leads():
+def load_leads(since=0):
+    rows = db.rows("SELECT * FROM leads WHERE updated>=? ORDER BY score DESC, updated DESC", (since,))
+    for row in rows:
+        row["facts"] = json.loads(row["facts"] or "{}")
+        normalized(row)
+    return rows
+
+def leads(snapshot=None):
     out = []
-    for r in db.rows("SELECT id FROM leads ORDER BY score DESC, updated DESC"):
-        l = normalized(db.get_lead(r["id"]))
+    for l in (load_leads() if snapshot is None else snapshot):
         out.append({**{k: l[k] for k in ("id", "name", "channel", "stage", "disposition", "plan", "score", "consent", "lost_reason", "followups_sent", "next_followup")},
                     "points": l["facts"].get("points", {}), "tone": l["facts"].get("tone", "unknown"),
                     "slot": l["facts"].get("slot"), "summary": summary(l), "next_step": next_step(l)})
     return out
 
-def metrics(since=0):
-    ls = [normalized(db.get_lead(r["id"])) for r in db.rows("SELECT id FROM leads WHERE updated>=?", (since,))]
+def metrics(since=0, snapshot=None):
+    ls = load_leads(since) if snapshot is None else snapshot
     turns = _events("turn", since)
     total = len(ls)
     reached = {s: sum(1 for l in ls if l["stage"] in FUNNEL and FUNNEL.index(l["stage"]) >= i) for i, s in enumerate(FUNNEL)}
