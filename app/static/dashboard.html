@@ -36,14 +36,14 @@ dialog::backdrop{background:#051f2290}body.dark{color-scheme:dark;background:#10
 <dialog id="detail"><button onclick="this.parentElement.close()">Close</button><h2>Conversation</h2><pre id="messages"></pre></dialog>
 <script>
 const $=id=>document.getElementById(id),out=$('out')
-let token='',mode='token',items=[],filter='All',current=0
+let loading=false,token='',mode='token',items=[],filter='All',current=0
 function theme(v){document.body.classList.toggle('dark',v);$('theme').textContent=v?'Light':'Dark';localStorage.setItem('asha-theme',v?'dark':'light')}
 theme(localStorage.getItem('asha-theme')==='dark');$('theme').onclick=()=>theme(!document.body.classList.contains('dark'))
-function reset(){current++;token='';items=[];out.replaceChildren();$('messages').textContent='';$('detail').close();$('auth').hidden=false;$('tools').hidden=true;$('tok').value='';mode='token';$('tok').placeholder='Admin token'}
+function reset(){current++;token='';items=[];out.replaceChildren();$('messages').textContent='';$('detail').close();$('auth').hidden=false;$('tools').hidden=true;$('tok').value='';mode='token';$('code').textContent='Email a sign-in code';$('tok').placeholder='Admin token'}
 async function api(path,opts={}){
  const r=await fetch(path,{...opts,headers:{'x-admin-token':token,'content-type':'application/json'},cache:'no-store'})
- const data=await r.json()
- if(!r.ok){if(r.status===401&&token)reset();throw Error(r.status===401?'Sign in again with a valid token or code.':typeof data.detail==='string'?data.detail:'Request failed')}
+ const data=await r.json().catch(()=>{throw Error('Service unavailable. Please retry.')})
+ if(!r.ok){if(r.status===401&&token)reset();if(r.status===429)throw Error('Please wait a minute and try again.');throw Error(r.status===401?'Sign in again with a valid token or code.':typeof data.detail==='string'?data.detail:'Request failed')}
  return data
 }
 $('auth').onsubmit=async e=>{e.preventDefault();try{
@@ -52,13 +52,14 @@ $('auth').onsubmit=async e=>{e.preventDefault();try{
 }catch(err){$('msg').textContent=err.message}}
 $('code').onclick=async()=>{try{
  if(mode==='code'){reset();$('code').textContent='Email a sign-in code';return}
+ $('code').disabled=true;$('msg').textContent='Sending a sign-in code…'
  await api('/api/access-code',{method:'POST'});mode='code';$('tok').value='';$('tok').placeholder='8-digit code';$('code').textContent='Use token';$('msg').textContent='Check the manager inbox.'
-}catch(err){$('msg').textContent=err.message}}
+}catch(err){$('msg').textContent=err.message}finally{$('code').disabled=false}}
 $('exit').onclick=()=>{api('/api/session',{method:'DELETE'}).catch(()=>{});reset();$('msg').textContent='Signed out'}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const table=(t,d)=>{const max=Math.max(1,...Object.values(d));return `<div class="card"><h2>${t}</h2><table>${Object.entries(d).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v}</td><td style="width:50%"><div class="bar" style="width:${100*v/max}%"></div></td></tr>`).join('')||'<tr><td>No data yet</td></tr>'}</table></div>`};
 const stat=(t,v)=>`<div class="card">${t}<div class="big">${v}</div></div>`;
-async function load(){const n=++current;try{const d=await api('/api/dashboard'),m=d.metrics,a=m.ai;if(n!==current||!token)return;items=d.leads;
+async function load(){const n=++current;loading=true;$('load').disabled=true;$('msg').textContent='Loading sales data…';try{const d=await api('/api/dashboard'),m=d.metrics,a=m.ai;if(n!==current||!token)return;items=d.leads;
  $('msg').textContent=d.forced_failure?'AI outage is being simulated':'';
  out.innerHTML=`<div class="grid">${stat('Leads',m.leads)}${stat('Demo bookings',m.conversions)}${stat('Conversion rate',m.conversion_rate_pct+'%')}${stat('Escalations',m.escalations)}${stat('p50 reply time',a.p50_latency_ms+' ms')}${stat('AI cost','$'+a.cost_usd)}${stat('Fallback rate',a.fallback_rate_pct+'%')}${stat('Blocked drafts',a.guardrail_blocks)}</div>
  <div class="card"><h2>Lead queue &nbsp; <select id="filter" aria-label="Filter leads"></select></h2><small>Hot ≥ 60 · Warm ≥ 30 · Cold &lt; 30. Scores are capped at 100. Times in IST.</small><table id="list"></table></div>
@@ -67,7 +68,7 @@ async function load(){const n=++current;try{const d=await api('/api/dashboard'),
  <div class="card"><h2>Latest report</h2><pre>${esc(d.reports[0]?`Delivered to: ${d.reports[0].delivered}\n\n${d.reports[0].body}`:'No report yet')}</pre></div>`;
  for(const f of ['All','Hot','Warm','Cold','Pending demos','Needs human'])$('filter').add(new Option(f,f))
  $('filter').value=filter;$('filter').onchange=e=>{filter=e.target.value;render()};render()
- }catch(e){$('msg').textContent=e.message}}
+ }catch(e){$('msg').textContent=e.message}finally{if(n===current||!token){loading=false;$('load').disabled=false}}}
 
 const heat=l=>l.score>=60?'Hot':l.score>=30?'Warm':'Cold'
 function calendar(slot){
@@ -95,7 +96,7 @@ $('csv').onclick=()=>{
  const data=[cols.join(','),...items.map(l=>cols.map(k=>quote(l[k])).join(','))].join('\r\n')
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+data],{type:'text/csv'}));a.download='asha-leads.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
-setInterval(()=>{if(token&&!document.hidden&&!$('detail').open&&!document.activeElement.matches('input,select')&&!document.querySelector('input[type=datetime-local]:invalid')&&![...document.querySelectorAll('input[type=datetime-local]')].some(x=>x.value!==x.defaultValue))load()},30000)
+setInterval(()=>{if(token&&!loading&&!document.hidden&&!$('detail').open&&!document.activeElement.matches('input,select')&&!document.querySelector('input[type=datetime-local]:invalid')&&![...document.querySelectorAll('input[type=datetime-local]')].some(x=>x.value!==x.defaultValue))load()},30000)
 $('load').onclick=load;
 document.addEventListener('click',async e=>{const b=e.target;try{
  if(b.dataset.history!==undefined){
