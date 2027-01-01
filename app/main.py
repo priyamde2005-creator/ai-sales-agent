@@ -26,6 +26,8 @@ async def lifespan(app):
 app = FastAPI(title="AI Sales Agent", lifespan=lifespan)
 
 def admin(token):
+    if token and _sessions.get(token, 0) > time.time():
+        return
     expected = env("ADMIN_TOKEN")
     # Fail closed: without a configured token no admin route works.
     if not expected or not hmac.compare_digest((token or "").encode(), expected.encode()):
@@ -107,10 +109,15 @@ async def telegram_webhook(request: Request, x_telegram_bot_api_secret_token: st
     secret = env("TELEGRAM_SECRET")
     if not secret or not hmac.compare_digest((x_telegram_bot_api_secret_token or "").encode(), secret.encode()):
         raise HTTPException(401, "bad secret")
-    msg = (await request.json()).get("message") or {}
+    update = await request.json()
+    msg = update.get("message") or {}
     text, chat_id = msg.get("text"), str((msg.get("chat") or {}).get("id", ""))
     if not text or not chat_id:
         return {"ok": True}
+    if isinstance(update.get("update_id"), int):
+        db.run("CREATE TABLE IF NOT EXISTS telegram_updates(update_id BIGINT PRIMARY KEY)")
+        if not db.rows("INSERT INTO telegram_updates VALUES(?) ON CONFLICT DO NOTHING RETURNING update_id", (update["update_id"],)):
+            return {"ok": True}
     if text.startswith("/start"):
         text = "Hello"
     out = await asyncio.to_thread(agent.handle, f"tg-{chat_id}", text[:1500], msg.get("from", {}).get("first_name", ""), "telegram", chat_id)
@@ -159,3 +166,94 @@ def admin_action(action: str, x_admin_token: str | None = Header(None)):
         db.run("UPDATE leads SET next_followup=? WHERE next_followup IS NOT NULL", (time.time(),))
         return {"followups": followups.run_due()}
     raise HTTPException(404, "unknown action")
+
+# Short-lived admin sessions for the browser. The scheduler still uses ADMIN_TOKEN.
+import secrets
+from datetime import datetime, timedelta
+from .config import knowledge
+
+_sessions = {}
+_codes = {}
+
+class Login(BaseModel):
+    token: str = Field(default="", max_length=512)
+    code: str = Field(default="", max_length=12)
+
+@app.post("/api/session")
+def login(data: Login, request: Request):
+    throttle("login-" + request.client.host, 8)
+    if data.code:
+        throttle("manager-verify", 8)
+        deadline, code = _codes.get("manager", (0, ""))
+        if deadline < time.time() or not secrets.compare_digest(data.code.encode(), code.encode()):
+            raise HTTPException(401, "Invalid or expired code")
+        _codes.clear()
+    else:
+        admin(data.token)
+    now = time.time()
+    for old in list(_sessions):
+        if _sessions.get(old, 0) < now:
+            _sessions.pop(old, None)
+    token = secrets.token_urlsafe()
+    _sessions[token] = now + 3600
+    return {"session": token}
+
+@app.post("/api/access-code")
+def access_code(request: Request):
+    throttle("manager-code", 1)
+    if not env("ADMIN_EMAIL") or not env("RESEND_API_KEY"):
+        raise HTTPException(503, "Email sign-in has not been configured")
+    code = str(secrets.randbelow(90000000) + 10000000)
+    channels.email(env("ADMIN_EMAIL"), "Asha dashboard access", "Your ten-minute sign-in code is " + code)
+    _codes["manager"] = (time.time() + 600, code)
+    return {"ok": True}
+
+@app.delete("/api/session")
+def logout(x_admin_token: str | None = Header(None)):
+    _sessions.pop(x_admin_token, None)
+    return {"ok": True}
+
+@app.get("/api/catalog")
+def catalog():
+    kb = knowledge()
+    return {key: kb[key] for key in ("plans", "checked_on", "source", "tax_note")}
+
+@app.get("/api/leads/{lead_id}/conversation")
+def conversation(lead_id: str, x_admin_token: str | None = Header(None)):
+    admin(x_admin_token)
+    return db.history(lead_id, 100)
+
+class Slot(BaseModel):
+    start: datetime
+
+@app.post("/api/leads/{lead_id}/confirm")
+def confirm(lead_id: str, slot: Slot, x_admin_token: str | None = Header(None)):
+    admin(x_admin_token)
+    start = slot.start
+    if start.tzinfo is not None:
+        start = start.astimezone(agent.IST)
+    else:
+        start = start.replace(tzinfo=agent.IST)
+    if start.timestamp() <= time.time() or start.minute % 30 or start.second or start.microsecond:
+        raise HTTPException(422, "Select a future half-hour slot")
+    lead = db.get_lead(lead_id)
+    old_stage = lead and lead["stage"]
+    if not lead or not lead["consent"] or reporting.normalized(lead)["stage"] != "demo_requested":
+        raise HTTPException(409, "No pending request")
+    label = start.strftime("%Y-%m-%d %H:%M IST")
+    db.run("CREATE TABLE IF NOT EXISTS demo_slots(start_at TEXT PRIMARY KEY, lead_id TEXT UNIQUE)")
+    if not db.rows("INSERT INTO demo_slots VALUES(?,?) ON CONFLICT DO NOTHING RETURNING lead_id", (label, lead_id)):
+        raise HTTPException(409, "Slot or lead already booked")
+    import json
+    facts = dict(lead["facts"], slot=label, confirmed=True)
+    if not db.rows("""UPDATE leads SET stage='demo_booked', disposition='converted',
+            facts=?, next_followup=NULL, updated=? WHERE id=? AND stage=?
+            AND updated=? AND consent=1 RETURNING id""", (json.dumps(facts), time.time(), lead_id, old_stage, lead["updated"])):
+        db.run("DELETE FROM demo_slots WHERE start_at=? AND lead_id=?", (label, lead_id))
+        raise HTTPException(409, "Lead changed. Refresh before confirming.")
+    message = "Your 20-minute CRM demo is confirmed for " + label + "."
+    db.add_message(lead_id, "agent", message)
+    db.event(lead_id, "conversion", demo_slot=label, plan=lead["plan"])
+    if lead["channel"] == "telegram" and env("TELEGRAM_BOT_TOKEN"):
+        channels.send(lead, "CRM demo confirmed", message)
+    return {"slot": label}
