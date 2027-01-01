@@ -131,8 +131,9 @@ async def telegram_webhook(request: Request, x_telegram_bot_api_secret_token: st
 @app.get("/api/dashboard")
 def dashboard(x_admin_token: str | None = Header(None)):
     admin(x_admin_token)
-    m = reporting.metrics()
-    return {"metrics": m, "insights": reporting.insights(m), "leads": reporting.leads(),
+    snapshot = reporting.load_leads()
+    m = reporting.metrics(snapshot=snapshot)
+    return {"metrics": m, "insights": reporting.insights(m), "leads": reporting.leads(snapshot),
             "reports": db.rows("SELECT day,body,delivered FROM reports ORDER BY id DESC LIMIT 5"),
             "forced_failure": llm.forced_failure}
 
@@ -175,6 +176,8 @@ from .config import knowledge
 
 _sessions = {}
 _codes = {}
+from threading import Lock
+_code_lock = Lock()
 
 class Login(BaseModel):
     token: str = Field(default="", max_length=512)
@@ -185,10 +188,11 @@ def login(data: Login, request: Request):
     throttle("login-" + request.client.host, 8)
     if data.code:
         throttle("manager-verify", 8)
-        deadline, code = _codes.get("manager", (0, ""))
-        if deadline < time.time() or not secrets.compare_digest(data.code.encode(), code.encode()):
-            raise HTTPException(401, "Invalid or expired code")
-        _codes.clear()
+        with _code_lock:
+            deadline, code = _codes.get("manager", (0, ""))
+            if deadline < time.time() or not secrets.compare_digest(data.code.encode(), code.encode()):
+                raise HTTPException(401, "Invalid or expired code")
+            _codes.clear()
     else:
         admin(data.token)
     now = time.time()
@@ -201,12 +205,25 @@ def login(data: Login, request: Request):
 
 @app.post("/api/access-code")
 def access_code(request: Request):
-    throttle("manager-code", 1)
-    if not env("ADMIN_EMAIL") or not env("RESEND_API_KEY"):
-        raise HTTPException(503, "Email sign-in has not been configured")
+    import httpx
+    recipient = env("ADMIN_EMAIL")
+    key = env("ADMIN_RESEND_API_KEY") or env("RESEND_API_KEY")
+    if not recipient or not key:
+        raise HTTPException(503, "Email sign-in is unavailable. Use the admin token.")
+    with _code_lock:
+        throttle("manager-code", 1)
     code = str(secrets.randbelow(90000000) + 10000000)
-    channels.email(env("ADMIN_EMAIL"), "Asha dashboard access", "Your ten-minute sign-in code is " + code)
-    _codes["manager"] = (time.time() + 600, code)
+    try:
+        response = httpx.post("https://api.resend.com/emails", timeout=12,
+            headers={"Authorization": "Bearer " + key},
+            json={"from": env("ADMIN_EMAIL_FROM") or env("EMAIL_FROM") or "Asha <onboarding@resend.dev>",
+                  "to": [recipient], "subject": "Asha manager sign-in",
+                  "text": f"Your one-time Asha sign-in code is {code}. It expires in 10 minutes. If you did not request this, ignore the email."})
+        response.raise_for_status()
+    except httpx.HTTPError:
+        raise HTTPException(502, "Email delivery failed. Use the admin token or retry in a minute.")
+    with _code_lock:
+        _codes["manager"] = (time.time() + 600, code)
     return {"ok": True}
 
 @app.delete("/api/session")
