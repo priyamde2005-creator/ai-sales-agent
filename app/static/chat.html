@@ -1,33 +1,131 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CRM sales assistant</title>
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Asha · CRM assistant</title>
 <style>
-body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#f4f5f7;color:#1c2130}
-main{max-width:640px;margin:0 auto;padding:16px;display:flex;flex-direction:column;height:100vh;box-sizing:border-box}
-h1{font-size:20px;margin:0}small{color:#5b6275}
-#log{flex:1;overflow:auto;margin:12px 0}
-.m{padding:10px 14px;border-radius:12px;margin:8px 0;max-width:85%;white-space:pre-wrap;width:fit-content}
-.agent{background:#fff;border:1px solid #dde0e8}.customer{background:#24449c;color:#fff;margin-left:auto}
-form{display:flex;gap:8px}input{flex:1;padding:12px;border:1px solid #c5c9d5;border-radius:8px;font:inherit}
-button{padding:10px 16px;border:0;border-radius:8px;background:#24449c;color:#fff;font:inherit;cursor:pointer}
-button.alt{background:none;color:#24449c;padding:4px 0}
-</style></head><body><main>
-<h1>Asha, AI sales assistant</h1>
-<small>Student demo about Zoho CRM, not affiliated with Zoho. Use made-up details only. Say STOP to opt out.</small>
-<div><button class="alt" id="new">Start as a new customer</button></div>
+*{box-sizing:border-box}body{--bg:#f3f5f4;--paper:white;--fg:#182f30;--sub:#55706e;--line:#dbe5e2;--mint:#e0f5e9;--accent:#126852;margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,sans-serif}
+body.dark{--bg:#101a1e;--paper:#19282e;--fg:#edf8f4;--sub:#afc9c6;--line:#35474e;--mint:#21473c;--accent:#81e0bd;color-scheme:dark}
+main{max-width:1170px;margin:auto;padding:0 24px 24px;height:100dvh;display:flex;flex-direction:column}
+header,nav,form,.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}header{padding:20px 0;justify-content:space-between}
+.logo{display:grid;place-items:center;width:38px;height:38px;background:#125e50;border-radius:13px;color:#b8f9ce}
+b.brand{font-size:23px;letter-spacing:-1px}small,.muted{font-size:13px;color:var(--sub)}
+section{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;flex:1;min-height:0}
+article,aside{background:var(--paper);border:1px solid var(--line);border-radius:22px;overflow:auto}
+article{display:flex;flex-direction:column;min-height:0}aside{padding:23px}
+h1,h2,p{margin:0}h1{font:normal 34px/1.14 Georgia,serif;letter-spacing:-1px;margin:9px 0 14px}h2{font-size:19px}
+button,select,input,summary{font:inherit;color:inherit}button,select,input{background:var(--paper);border:1px solid var(--line);padding:9px 13px;border-radius:12px;min-width:0}
+button,summary,select{cursor:pointer}button:hover,select:hover{border-color:var(--accent)}button:disabled{opacity:.55}
+button.primary,.customer{background:#126451;color:white;border-color:transparent}button.primary:hover{background:#0b5142}
+#log{flex:1;overflow:auto;padding:25px 28px 10px}.m{width:fit-content;max-width:86%;border-radius:17px;padding:13px 17px;margin:12px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.customer{margin-left:auto;border-bottom-right-radius:4px}.agent{background:var(--bg);border-bottom-left-radius:4px}
+footer{padding:14px 24px 19px}form{border:1px solid var(--line);border-radius:17px;padding:7px;flex-wrap:nowrap}
+form input{flex:1;border:0}form:focus-within{border-color:var(--accent)}form input:focus{outline:none}
+#tips{display:flex;gap:6px;overflow:auto;padding-bottom:10px}#tips button{flex:none;white-space:nowrap;color:var(--accent);font-size:13px;border-radius:30px}
+#state{min-height:21px;color:var(--sub);font-size:13px}aside input,aside select{width:100%;margin:5px 0 12px}label{font-size:13px;font-weight:600}
+.price{background:var(--mint);border-radius:16px;padding:17px;margin:9px 0 15px}
+#total{font-size:29px;letter-spacing:-1px}summary{padding:9px 0;border-top:1px solid var(--line);font-size:14px}
+ul{font-size:13px;padding-left:19px}#mobile{display:none}a{color:var(--accent)}.tag{font-size:11px;font-weight:700;letter-spacing:1.6px;color:var(--accent)}
+@media(max-width:420px){.logo{display:none}b.brand{font-size:18px}header nav button{padding:6px;font-size:12px}}@media(max-width:820px){main{padding:0 10px 10px}header{padding:12px 2px}section{display:flex;flex-direction:column;gap:8px}article{flex:1}aside{display:none}aside.open{display:block;max-height:46dvh;order:-1}#mobile{display:block}#log,footer{padding:13px}.wide{display:none}nav{gap:5px}button,select{font-size:13px;padding:8px}h1{font-size:28px}#log{padding-bottom:0}.row{gap:6px}}
+</style></head>
+<body><main>
+<header><div class="row"><span class="logo"><svg viewBox="0 0 32 32" width="29" fill="currentColor" aria-hidden="true"><path d="M16 1Q17 15 31 16Q17 17 16 31Q15 17 1 16Q15 15 16 1"/></svg></span><b class="brand">Asha</b><small class="wide"> / &nbsp; CRM assistant</small></div>
+<nav><button id="mobile">Plans</button><button id="resume">Resume</button><button id="reset">New chat</button><button id="theme">Dark</button></nav></header>
+<section><article>
 <div id="log" aria-live="polite"></div>
-<form id="f"><input id="t" placeholder="Type your message" maxlength="1500" autocomplete="off" aria-label="Message"><button>Send</button></form>
-</main><script>
-const log=document.getElementById('log'),t=document.getElementById('t');
-let id=null;try{id=localStorage.getItem('lead')}catch(e){}
-function add(role,text){const d=document.createElement('div');d.className='m '+role;d.textContent=text;log.appendChild(d);log.scrollTop=log.scrollHeight}
-let shown=0;
-async function load(){if(!id)return;const h=await (await fetch('/api/history/'+encodeURIComponent(id))).json();
- if(h.length>shown){h.slice(shown).forEach(m=>add(m.role,m.text));shown=h.length}}
-function greet(){add('agent',"Hi, I'm Asha, an AI assistant. Tell me about your sales team and what you need from a CRM.")}
-document.getElementById('new').onclick=()=>{id=null;shown=0;try{localStorage.removeItem('lead')}catch(e){}log.innerHTML='';greet()};
-let busy=false;
-document.getElementById('f').onsubmit=async e=>{e.preventDefault();const text=t.value.trim();if(!text||busy)return;busy=true;t.value='';add('customer',text);
- try{const r=await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text,lead_id:id})});
-  if(!r.ok)throw 0;const j=await r.json();id=j.lead_id;try{localStorage.setItem('lead',id)}catch(e){}add('agent',j.reply);shown+=2}
- catch(err){add('agent','Something went wrong. Please try again.')}busy=false};
-greet();load();setInterval(()=>{if(!busy)load()},5000);
+<footer><div class="row"><select id="lang" aria-label="Voice language"><option value="en-IN">English</option><option value="hi-IN">हिन्दी</option><option value="bn-IN">বাংলা</option></select><button id="listen">Read aloud</button><small id="state" role="status"></small></div>
+<div id="tips" style="margin-top:10px"><button>Compare plans</button><button>Price for 8 users</button><button>Request a demo</button><button>Talk to a human</button></div>
+<form id="chat"><input id="text" aria-label="Message" placeholder="Ask Asha about your team…" maxlength="1500" autocomplete="off" required><button type="button" id="mic">Dictate</button><button class="primary" id="send">Send</button></form>
+<small>Student demo · Unaffiliated with Zoho. Use fictional details. Send STOP to opt out.</small></footer></article>
+<aside id="plans"><div class="tag">PLAN EXPLORER</div><h2 style="margin:6px 0 15px">Estimate your cost</h2>
+<label for="size">Team size</label><input id="size" type="number" min="1" max="99999" value="8">
+<label for="cycle">Billing cycle</label><select id="cycle"><option value="annual">Yearly</option><option value="monthly">Monthly</option></select>
+<label for="plan">Edition</label><select id="plan"></select>
+<div class="price"><b id="total">Loading…</b><p id="bill"></p><small>Team total · GST extra</small></div>
+<h2>Compare features</h2><div id="compare"></div><small id="source"></small></aside></section>
+</main>
+<script>
+const el=id=>document.getElementById(id),log=el('log'),input=el('text'),state=el('state')
+const read=k=>{try{return localStorage.getItem(k)}catch{}}, save=(k,v)=>{try{localStorage.setItem(k,v)}catch{}}
+function theme(dark){document.body.classList.toggle('dark',dark);el('theme').textContent=dark?'Light':'Dark';save('asha-theme',dark?'dark':'light')}
+theme(read('asha-theme')==='dark')
+el('theme').onclick=()=>theme(!document.body.classList.contains('dark'))
+el('mobile').onclick=()=>el('plans').classList.toggle('open')
+let catalog
+const money=n=>'₹'+n.toLocaleString('en-IN')
+function calc(){
+ if(!catalog)return
+ const n=+el('size').value,cycle=el('cycle').value,p=catalog[el('plan').value]
+ const error=!el('size').checkValidity()||!n?'Enter 1–99,999 users':n>p.max_users?'Up to '+p.max_users+' users':''
+ el('total').textContent=error||money(n*p[cycle])+' / mo'
+ el('bill').textContent=error?'':cycle==='annual'?money(n*p.annual*12)+' billed yearly':'Billed monthly'
+ el('compare').replaceChildren()
+ for(const [name,row] of Object.entries(catalog)){
+  const d=document.createElement('details'),s=document.createElement('summary'),ul=document.createElement('ul')
+  s.textContent=name+' · '+money(row[cycle])+' / user / mo'
+  for(const f of row.features){let li=document.createElement('li');li.textContent=f;ul.append(li)}
+  d.append(s,ul);d.open=name===el('plan').value;el('compare').append(d)
+ }
+}
+fetch('/api/catalog').then(r=>r.json()).then(data=>{
+ catalog=data.plans;for(const name of Object.keys(catalog))el('plan').add(new Option(name,name))
+ el('plan').value='Standard';el('source').textContent='Demo catalog · '+data.checked_on+'. '+data.source;calc()
+}).catch(()=>el('total').textContent='Catalog unavailable')
+el('plans').oninput=calc
+let id=read('lead')||null,busy=false,revision=0,historyKey='',last='',loading=false
+function add(role,text){
+ const d=document.createElement('div');d.className='m '+role;d.textContent=text;log.append(d)
+ if(role==='agent')last=text
+ log.scrollTop=log.scrollHeight
+}
+function greet(){
+ log.innerHTML='<div class="tag">ASHA &nbsp; / &nbsp; AI SALES ASSISTANT</div><h1>Find the right CRM plan.</h1>'
+ add('agent','Hi, I’m Asha. How many people are on your team, and what would you like to do with your CRM?')
+}
+async function sync(){
+ if(!id||busy||loading)return
+ const start=revision
+ loading=true
+ try{
+  const r=await fetch('/api/history/'+encodeURIComponent(id),{cache:'no-store'})
+  if(!r.ok)throw Error()
+  const rows=await r.json(),k=JSON.stringify(rows)
+  if(start!==revision||k===historyKey)return
+  historyKey=k;greet();for(const m of rows)add(m.role,m.text)
+ }catch{if(start===revision)state.textContent='History unavailable. Retrying…'}finally{loading=false}
+}
+el('resume').onclick=()=>{
+ if(busy)return
+ const code=prompt('Private chat code. Copy it to resume on another device, or enter a previous code. Anyone with the code can access this conversation.',id||'')?.trim()
+ if(!code||code===id)return
+ if(!/^[a-f0-9]{32}$/.test(code)){state.textContent='Invalid chat code';return}
+ revision++;id=code;historyKey='';save('lead',id);greet();sync()
+}
+el('reset').onclick=()=>{if(busy)return;revision++;id=null;historyKey='';save('lead','');input.value='';state.textContent='';window.speechSynthesis?.cancel();greet()}
+el('tips').onclick=e=>{if(e.target.tagName==='BUTTON'){input.value=e.target.textContent;input.focus()}}
+el('chat').onsubmit=async e=>{
+ e.preventDefault();const text=input.value.trim();if(!text||busy)return
+ busy=true;revision++;el('send').disabled=el('reset').disabled=true;input.value='';add('customer',text);state.textContent='Asha is typing…'
+ try{
+  const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,lead_id:id})})
+  if(!r.ok)throw Error(r.status===429?'Please wait a minute.':'Could not send. Please retry.')
+  const data=await r.json();id=data.lead_id;save('lead',id);add('agent',data.reply)
+  state.textContent=data.sources?.length?'Catalog · '+data.sources.join(', '):''
+ }catch(err){state.textContent=err.message;if(!input.value)input.value=text}
+ finally{busy=false;el('send').disabled=el('reset').disabled=false;input.focus();sync()}
+}
+const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition
+el('mic').hidden=!Recognition
+el('mic').onclick=()=>{
+ const rec=new Recognition();rec.lang=el('lang').value
+ rec.onresult=e=>{input.value=e.results[0][0].transcript;state.textContent='Review before sending'}
+ rec.onerror=()=>state.textContent='Dictation unavailable'
+ rec.onend=()=>{el('mic').disabled=false;if(state.textContent==='Listening…')state.textContent=''}
+ el('mic').disabled=true;state.textContent='Listening…';rec.start()
+}
+el('listen').hidden=!window.speechSynthesis
+el('listen').onclick=()=>{
+ if(speechSynthesis.speaking){speechSynthesis.cancel();return}
+ const u=new SpeechSynthesisUtterance(last);u.lang=el('lang').value;speechSynthesis.speak(u)
+}
+greet();sync();setInterval(()=>{if(!document.hidden)sync()},6000)
 </script></body></html>
