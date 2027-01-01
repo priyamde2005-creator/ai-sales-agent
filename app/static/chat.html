@@ -84,7 +84,7 @@ function refreshTips(){
  tips[3].textContent=wording('Talk to a human','मैनेजर से बात करें','ম্যানেজারের সাথে কথা বলুন')
 }
 lang.onchange=()=>{
- save('replyLang',lang.value);refreshTips();window.speechSynthesis?.cancel()
+ save('replyLang',lang.value);refreshTips();stopReading()
  state.textContent=wording('New replies in English','अब जवाब हिन्दी में मिलेंगे','এখন উত্তর বাংলায় পাবেন')
  if(!id)greet()
 }
@@ -122,9 +122,9 @@ el('resume').onclick=()=>{
  const code=prompt('Private chat code. Copy it to resume on another device, or enter a previous code. Anyone with the code can access this conversation.',id||'')?.trim()
  if(!code||code===id)return
  if(!/^[a-f0-9]{32}$/.test(code)){state.textContent='Invalid chat code';return}
- revision++;id=code;historyKey='';save('lead',id);greet();sync()
+ stopReading();revision++;id=code;historyKey='';save('lead',id);greet();sync()
 }
-el('reset').onclick=()=>{if(busy)return;revision++;id=null;historyKey='';save('lead','');input.value='';state.textContent='';window.speechSynthesis?.cancel();greet()}
+el('reset').onclick=()=>{if(busy)return;revision++;id=null;historyKey='';save('lead','');input.value='';state.textContent='';stopReading();greet()}
 el('tips').onclick=e=>{
  if(e.target.tagName!=='BUTTON'||busy)return
  const i=[...el('tips').children].indexOf(e.target)
@@ -140,7 +140,7 @@ el('chat').onsubmit=async e=>{
   state.textContent=wording('Already sent. See the reply above.','यह सवाल भेजा जा चुका है।','এই প্রশ্নটি আগেই পাঠানো হয়েছে।')
   input.value='';log.scrollTop=log.scrollHeight;return
  }
- busy=true;lang.disabled=true;revision++;el('send').disabled=el('reset').disabled=true;input.value='';add('customer',text);state.textContent='Asha is typing…'
+ stopReading();busy=true;lang.disabled=true;revision++;el('send').disabled=el('reset').disabled=true;input.value='';add('customer',text);state.textContent='Asha is typing…'
  try{
   const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,lead_id:id,language:language()})})
   if(!r.ok)throw Error(r.status===429?'Please wait a minute.':'Could not send. Please retry.')
@@ -188,18 +188,63 @@ mic.onclick=async()=>{
  }
 }
 window.addEventListener('pagehide',()=>{if(active){active.onstop=null;active.stream.getTracks().forEach(t=>t.stop())}})
-listen.onclick=()=>{
+let playback=null
+function stopReading(){
+ const p=playback
+ playback=null
+ if(p){
+  p.controller.abort()
+  if(p.audio){p.audio.pause();p.audio.removeAttribute('src');p.audio.load()}
+  if(p.url)URL.revokeObjectURL(p.url)
+  if(p.native)window.speechSynthesis?.cancel()
+  state.textContent=''
+ }
+ listen.textContent='Read aloud'
+}
+window.addEventListener('pagehide',stopReading)
+listen.onclick=async()=>{
+ if(playback){stopReading();return}
+ if(!last||busy)return
+ const text=last,code=/[ঀ-৿]/.test(text)?'bn':/[ऀ-ॿ]/.test(text)?'hi':'en'
+ const p={controller:new AbortController()}
+ playback=p
+ listen.textContent='Stop audio'
+ const done=()=>{if(playback===p)stopReading()}
+ const error=()=>{if(playback===p){stopReading();state.textContent='Audio unavailable. Check your connection and try again.'}}
  const synth=window.speechSynthesis
- if(!synth){state.textContent='Speech playback unavailable on this device.';return}
- if(synth.speaking){synth.cancel();listen.textContent='Read aloud';return}
- const u=new SpeechSynthesisUtterance(last)
- u.lang=/[ঀ-৿]/.test(last)?'bn-IN':/[ऀ-ॿ]/.test(last)?'hi-IN':'en-IN'
- const voice=synth.getVoices().find(v=>v.lang.startsWith(u.lang.slice(0,2)))
- if(voice)u.voice=voice
- u.onstart=()=>{listen.textContent='Stop audio';state.textContent=''}
- u.onend=()=>listen.textContent='Read aloud'
- u.onerror=e=>{listen.textContent='Read aloud';if(!['interrupted','canceled'].includes(e.error))state.textContent='Check your device voice pack for '+u.lang}
- synth.speak(u)
+ const voice=synth?.getVoices().find(v=>v.lang.toLowerCase().startsWith(code))
+ function native(){
+  if(!synth||!window.SpeechSynthesisUtterance||(!voice&&code!=='en')){error();return}
+  const u=new SpeechSynthesisUtterance(text)
+  u.lang=voice?.lang||'en-IN'
+  if(voice)u.voice=voice
+  p.native=u;u.onend=done;u.onerror=error
+  state.textContent=''
+  synth.speak(u)
+ }
+ if(code==='en'&&synth&&voice){native();return}
+ state.textContent=wording('Preparing audio…','ऑडियो तैयार हो रहा है…','অডিও তৈরি হচ্ছে…')
+ try{
+  const response=await fetch('/api/read-aloud',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,language:code}),signal:p.controller.signal})
+  if(!response.ok)throw Error()
+  const blob=await response.blob()
+  if(playback!==p)return
+  p.url=URL.createObjectURL(blob)
+  const audio=p.audio=new Audio(p.url)
+  audio.onended=done
+  audio.onerror=error
+  state.textContent=''
+  await audio.play()
+ }catch(e){
+  if(playback!==p)return
+  if(e.name==='NotAllowedError'&&p.audio){
+   const controls=p.audio
+   controls.controls=true
+   controls.style.maxWidth='100%'
+   state.replaceChildren(controls)
+   listen.textContent='Close audio'
+  }else native()
+ }
 }
 greet();sync();setInterval(()=>{if(!document.hidden)sync()},6000)
 </script></body></html>
