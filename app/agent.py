@@ -46,7 +46,7 @@ def template_reply(what, facts, q, conflicts):
     tail = QUESTIONS[miss[0]] if miss else "Want a walkthrough? Say “request a demo” and include a sample email."
     return f"{price} {tail}"
 
-def handle(lead_id, text, name="", channel="web", address=""):
+def handle(lead_id, text, name="", channel="web", address="", language="auto"):
     started = time.time()
     kb = knowledge()
     lead_id = lead_id or uuid.uuid4().hex
@@ -58,11 +58,14 @@ def handle(lead_id, text, name="", channel="web", address=""):
     db.add_message(lead_id, "customer", text)
 
     what = policy.intent(text)
+    language_name = {"hi": "Hindi in Devanagari", "bn": "Bengali in Bengali script", "en": "English"}.get(language)
+    normalized = text.translate(str.maketrans("०१२३४५६७८९০১২৩৪৫৬৭৮৯", "01234567890123456789"))
+    normalized = re.sub(r"(\d+)\s*(?:लोग|यूज़र|यूजर|सदस्य|জন|ব্যবহারকারী)", r"\1 users", normalized)
     tone = ("frustrated" if re.search(r"angry|frustrated|terrible|complaint", text, re.I)
             else "hesitant" if what == "undecided" or re.search("expensive|unsure", text, re.I)
             else "positive" if what == "buy" else "neutral")
     sources = []
-    facts, conflicts = policy.merge(lead["facts"], policy.extract(text))
+    facts, conflicts = policy.merge(lead["facts"], policy.extract(normalized))
     if what == "buy" and re.search("demo|walkthrough|डेमो|ডেমো", text, re.I) and lead["consent"]:
         facts["wants_demo"] = True
     if what == "opt_out":
@@ -107,6 +110,8 @@ def handle(lead_id, text, name="", channel="web", address=""):
             evidence = retrieve(text, facts, kb)
             sources = list(evidence["plans"]) + list(evidence["competitors"])
             msgs = [{"role": "system", "content": SYSTEM.format(business=kb["business"], knowledge=json.dumps(evidence), context=json.dumps(context))}]
+            if language_name:
+                msgs[0]["content"] += "\nWrite the reply in " + language_name + " even when the user writes in another language. Keep JSON keys in English."
             msgs += [{"role": "user" if m["role"] == "customer" else "assistant", "content": m["text"]} for m in past[-8:]]
             msgs.append({"role": "user", "content": text})
             data, meta = llm.chat_json(msgs)
@@ -150,6 +155,10 @@ def handle(lead_id, text, name="", channel="web", address=""):
             elif lead["stage"] != "demo_booked" and re.search(r"(booked|confirmed|scheduled) (your |the )?demo|demo.{0,25}(confirmed|scheduled|booked)", reply, re.I):
                 reply = "A manager needs to confirm the time before your demo is booked."
 
+    if language in ("hi", "bn"):
+        reply = comparison(kb, language) if text.lower().strip() == "compare plans" and lead["consent"] else localized(reply, language, lead, what, kb, conflicts)
+    elif text.lower().strip() == "compare plans" and lead["consent"] and what != "opt_out":
+        reply = comparison(kb, "en")
     for field in conflicts:
         db.event(lead_id, "conflict", **field)
     if objection != "none":
@@ -220,3 +229,40 @@ def _advance(lead, what, action, facts):
         lead.update(stage="lost", disposition="lost", lost_reason="chose a competitor" if facts.get("competitors") else "not interested")
     elif action == "escalate" and lead["disposition"] == "open":
         lead["disposition"] = "needs_human"
+
+def comparison(kb, lang):
+    heading = {"hi": "सालाना बिलिंग पर प्रति व्यक्ति मासिक कीमत (GST अलग)",
+               "bn": "বার্ষিক বিলিংয়ে জনপ্রতি মাসিক মূল্য (GST আলাদা)",
+               "en": "Monthly cost per user on annual billing, excluding GST"}[lang]
+    return heading + "\n" + "\n".join(f"{name} · ₹{p['annual']:,}" for name, p in kb["plans"].items())
+
+def localized(reply, lang, lead, what, kb, conflicts):
+    hi = lang == "hi"
+    f = lead["facts"]
+    if not lead["consent"]:
+        return "आपको आगे संदेश नहीं भेजे जाएँगे।" if hi else "আপনাকে আর বার্তা পাঠানো হবে না।"
+    if what == "discount":
+        return "मैं छूट नहीं दे सकती। अनुरोध मैनेजर को भेज दिया है।" if hi else "আমি ছাড় দিতে পারি না। অনুরোধটি ম্যানেজারকে পাঠানো হয়েছে।"
+    if what == "human":
+        return "मैंने मैनेजर को बता दिया है।" if hi else "ম্যানেজারকে জানিয়েছি।"
+    if what == "not_interested":
+        return "ठीक है, धन्यवाद।" if hi else "ঠিক আছে, ধন্যবাদ।"
+    if f.get("wants_demo") and not lead["email"]:
+        return "डेमो के लिए एक काल्पनिक ईमेल पता लिखें।" if hi else "ডেমোর জন্য একটি কাল্পনিক ইমেল ঠিকানা দিন।"
+    if lead["stage"] == "demo_requested" and (reply.startswith("Demo requested") or what == "buy"):
+        return ("प्रस्तावित समय " if hi else "প্রস্তাবিত সময় ") + f.get("slot","") + ("। मैनेजर की पुष्टि बाकी है।" if hi else "। ম্যানেজারের নিশ্চিতকরণ বাকি আছে।")
+    if conflicts:
+        c = conflicts[0]
+        return (f"सही संख्या क्या है, {c['before']} या {c['now']}?" if hi else f"সঠিক সংখ্যা কত, {c['before']} নাকি {c['now']}?")
+    if re.search(r"[ऀ-ॿ]" if hi else r"[ঀ-৿]", reply):
+        return reply
+    if what == "compare":
+        return comparison(kb, lang)
+    if not lead["plan"] or not f.get("team_size"):
+        return "आपकी टीम में कितने लोग हैं?" if hi else "আপনার দলে কতজন আছেন?"
+    n, plan = f["team_size"], lead["plan"]
+    prices = kb["plans"][plan]
+    a, m = prices["annual"]*n, prices["monthly"]*n
+    if hi:
+        return f"{n} लोगों के लिए {plan} की कीमत सालाना बिलिंग पर ₹{a:,} प्रति माह या मासिक बिलिंग पर ₹{m:,} प्रति माह है। GST अलग है।"
+    return f"{n} জনের জন্য {plan} প্ল্যানের বার্ষিক বিলিংয়ে মাসে ₹{a:,} অথবা মাসিক বিলিংয়ে মাসে ₹{m:,}। GST আলাদা।"
