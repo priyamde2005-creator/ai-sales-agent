@@ -92,7 +92,7 @@ def insights(m):
     if drops:
         a, b, n = max(drops, key=lambda d: d[2])
         if n:
-            advice = {"new": "Improve the opening message.", "engaged": "Ask for team size and needs earlier.",
+            advice = {"demo_requested": "Review pending requests and confirm available times.", "new": "Improve the opening message.", "engaged": "Ask for team size and needs earlier.",
                       "qualified": "Show a recommendation and price as soon as team size is known.",
                       "proposed": "Offer two demo slots instead of asking openly, and have a manager call high-score leads."}[a]
             out.append((f"Biggest drop: {n} leads stall between {a} and {b}.", advice))
