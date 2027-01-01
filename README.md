@@ -1,4 +1,4 @@
-# AI Sales Agent (Zoho CRM demo)
+# Asha 2.0 · AI Sales Agent (Zoho CRM demo)
 
 **Asha** is an AI sales agent that talks to a prospective customer, finds out what they need, recommends the right Zoho CRM plan with the correct price, handles objections, books a demo, follows up on its own, and sends the sales manager a daily report with recommended actions.
 
@@ -6,6 +6,16 @@
 **Dashboard:** https://ai-sales-agent-4qg1.onrender.com/dashboard (needs an admin token)
 
 The first visit can take about a minute because the free server sleeps when idle.
+
+### Try the upgraded workflow
+
+1. Open the chat and compare monthly and yearly billing for eight users. Use only fictional details. Voice dictation and read-aloud depend on the browser. The language menu controls speech. The model can reply in the language of the message, while fallback templates are in English.
+2. Send “Request a demo for 8 people team@example.com”. Asha proposes a time. This pauses outreach and leaves the request pending.
+3. In the dashboard, sign in with the existing admin token. The browser keeps a temporary session in memory for up to one hour. Optional email codes require ADMIN_EMAIL, RESEND_API_KEY and a verified EMAIL_FROM.
+4. Filter by Pending demos. Check History, select a future half-hour start in IST and confirm. The conversation receives the confirmation. Add to Google Calendar opens a draft for the manager to save. Calendar availability is checked only against Asha's own reservations.
+5. Review the score breakdown, estimated tone, next steps and conversion metrics. CSV exports the lead list. Print / PDF uses the browser print dialog.
+
+Treat the Resume code like a password. It gives access to the chat on another device. Use synthetic data only. This demo does not sync records to Zoho.
 
 ---
 
@@ -40,7 +50,7 @@ A sales team loses leads for three simple reasons: replies are slow, follow-ups 
 | Retrieve accurate information | `data/knowledge.json` is read on every message, so changes apply immediately |
 | Perform actions | Quotes, demo slot proposal, callback scheduling, escalation to a human, Telegram and email messages |
 | Keep context | Facts and history are stored per lead; returning customers are recognised |
-| Drive to conversion | A demo request with a valid email is the defined conversion (`demo_booked`) |
+| Drive to conversion | A manager confirms a requested slot before it counts as a conversion |
 | Escalate to a human | Discount requests, "talk to a person", complaints, refunds and legal words |
 | Follow up autonomously | Decides who, when, which channel, what context, and when to stop |
 | Respect consent | Opt-outs stop everything; leads without consent are never contacted |
@@ -102,7 +112,7 @@ app/
   config.py      Environment variables and knowledge-base loader
   static/        chat.html and dashboard.html
 data/knowledge.json   Plans, prices, competitors, objections, discount policy
-tests/                22 tests: 15 scenario, guardrail and API tests + 7 price-period regression tests
+tests/                26 automated regression tests
 evals/                Labelled cases, rule evaluation, live model benchmark
 scripts/              Simulation (sample report) and Telegram webhook setup
 docs/                 Business, architecture, models, evaluation, economics, limitations, deploy, demo
@@ -138,7 +148,8 @@ stateDiagram-v2
   new --> engaged: first message
   engaged --> qualified: team size and (needs or budget) known
   qualified --> proposed: plan recommended or objection handled
-  proposed --> demo_booked: demo wanted and email given
+  proposed --> demo_requested: demo wanted and email given
+  demo_requested --> demo_booked: manager confirms time
   new --> lost
   engaged --> lost
   qualified --> lost
@@ -147,7 +158,7 @@ stateDiagram-v2
 
 **Dispositions:** `open`, `converted`, `needs_human`, `opted_out`, `lost` (with a recorded reason such as "chose a competitor" or "asked for no further contact").
 
-**Conversion:** when the customer wants a demo and has given an email, the stage becomes `demo_booked`, a slot is proposed (next weekday at 11:00 IST), a confirmation is sent, and a `conversion` event is logged. A person confirms the slot. It is not written to a real calendar.
+**Conversion** requires a manager to reserve a time in Asha. Prior unverified bookings appear as pending requests.
 
 ### `app/llm.py` (model calls and reliability)
 
@@ -165,7 +176,7 @@ stateDiagram-v2
 | When | 4 hours for hot leads (score 60+), 24 hours for warm (30+), 72 hours for cold; "let me think" waits at least 48 hours; the gap **doubles** after each unanswered message; a time the customer asks for wins |
 | Channel | Telegram if the lead came from Telegram, else email if known, else the web chat inbox |
 | Context | Recap of the recommended plan and price, and a mention of any competitor they named |
-| When to stop | 3 unanswered messages, opt-out, demo booked, lost, or escalated to a human |
+| When to stop | 3 unanswered messages, opt-out, demo requested or booked, lost, or escalated to a human |
 | Consent | Every message ends with "Reply STOP to opt out" |
 | Failures | If delivery fails, it retries later and logs a `delivery_failure` event |
 
@@ -192,7 +203,7 @@ A demo setting (`TIME_SCALE`) shrinks "hours" to seconds so follow-ups can be sh
 | `POST /api/admin/{tick, report, fast-forward, toggle-failure}` | Run due work, send report, demo aids | Admin token |
 | `GET /health` | Health check and model list | Public |
 
-Admin checks fail closed: with no configured token, no admin route works. Tokens are compared with a constant-time function. The dashboard escapes all customer text before showing it.
+The dashboard accepts an admin token or a code sent to a configured manager. The scheduler uses the existing admin token. Keep credentials outside source control.
 
 ### `app/db.py`
 
@@ -209,7 +220,7 @@ SQLite by default (one file, no server). If `DATABASE_URL` is set, it uses Postg
 | Backup 2 | `qwen3.8-27b` | Different model family | Higher output price, preview model |
 | Last resort | Rules and templates | Works with no network or quota | Stiff wording |
 | Intent and score | Rules and a formula | Free, instant, explainable | Misses unusual phrasing |
-| Retrieval | Whole knowledge base in the prompt (under 1,000 tokens) | Simple and exact | Needs retrieval if the catalogue grows |
+| Retrieval | Catalog retrieval by product names, feature terms and rule-based recommendation | Small, inspectable context | Lexical matching may miss synonyms |
 | Speech | Not used | Text channels fit a short build | No voice calls |
 
 Considered but not benchmarked: closed commercial models (likely better writing, higher cost), a self-hosted open model (needs a GPU), and a trained lead-scoring model (no real conversion data to train on).
@@ -230,14 +241,14 @@ Six prompts is a small sample. Full replies are in `docs/BENCHMARK.md`.
 
 | Dimension | How it is measured | Status |
 |---|---|---|
-| Intent and qualification | `evals/run_rules.py` on 24 labelled cases | intent 92%, team size 88%, plan 88% (see note below) |
+| Intent and qualification | `evals/run_rules.py` on 24 labelled cases | 24/24 intents, 8/8 sizes and 8/8 plans on known examples |
 | Price accuracy | Guardrail, hand-grading the benchmark | One real error found and fixed |
-| Task completion | 22 automated tests, no model key needed | 22 of 22 pass |
+| Task completion | 26 automated tests, no model key needed | 26 of 26 pass |
 | Failure recovery | Outage test and a dashboard toggle that simulates one | Every turn still answered |
 | Conversion, cost, latency | Dashboard | Live |
 | Hallucination rate, tone, customer experience | Hand-grading and tester ratings | **Not yet done** |
 
-**Be careful with the 92%:** the first run scored 79% intent accuracy. I then fixed the rules against those same cases, so the second score is not an independent measure. The remaining failures ("walkthrough", "sleep on it", "twenty of us") are kept in `docs/EVAL_RESULTS.md` as the improvement backlog.
+These cases were used for tuning. The earlier 92% intent result and current 24/24 are regression scores. Evaluate on fresh examples before drawing conclusions about accuracy.
 
 ### A real bug found and fixed
 
@@ -290,7 +301,7 @@ At 1,000 leads a month the model cost is about $5.40. The measured benchmark cos
 
 ```bash
 pip install -r requirements.txt
-pytest -q                                  # 22 tests, no API key needed
+pytest -q                                  # 26 tests, no API key needed
 python evals/run_rules.py                  # rule accuracy on labelled cases
 python scripts/simulate.py                 # synthetic customers + sample report
 ADMIN_TOKEN=dev uvicorn app.main:app       # http://localhost:8000
@@ -337,11 +348,11 @@ Edit `data/knowledge.json` (plans, prices, competitors, objections, discount pol
 
 | Limitation | Improvement |
 |---|---|
-| Rules miss unusual phrasing ("twenty of us", "walkthrough", "sleep on it") | Use a model classifier and more labelled cases |
-| Guardrail cannot catch an invented feature | Retrieval with citations, or a second model to check claims |
-| English only | Add Hindi and Hinglish tests |
-| Demo slot is proposed, not booked in a calendar | Integrate a calendar API |
-| Telegram retries can process a message twice | Store Telegram update ids |
+| Unseen phrasing can still be missed | Add independent test cases |
+| Catalog retrieval cannot guarantee every generated feature claim | Validate feature claims against the source |
+| English fallback templates | Localize fallback responses and test speech support |
+| Google Calendar uses a manager-approved draft | Add two-way sync and cancellation |
+| Telegram retries are deduplicated by update ID | Add recovery for a crash during delivery |
 | Web identity is a random id in the browser | Proper sign-in for returning customers |
 | One process; in-memory rate limit | Queue and shared rate limiting |
 | Free hosting sleeps | Scheduler tick keeps it awake, or use a paid instance |
